@@ -199,7 +199,7 @@ function AppContent() {
             JSON.parse(localStorage.getItem('user') || '{}')?.accessToken ||
             '';
           if (token) {
-            const res = await fetch('http://localhost:8080/api/seller/dashboard', {
+            const res = await fetch(`${import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'}/seller/dashboard`, {
               headers: { Authorization: `Bearer ${token}` },
             });
             if (res.ok) {

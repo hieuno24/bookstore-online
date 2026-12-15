@@ -23,8 +23,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const API_BASE = 'http://localhost:8080';
-const BOOKS_PER_PAGE = 20;
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '');const BOOKS_PER_PAGE = 20;
 
 function getAuthHeaders(isJson = true) {
   const token =
