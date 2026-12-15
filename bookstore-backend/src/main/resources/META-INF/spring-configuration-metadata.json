@@ -1,0 +1,14 @@
+{
+  "properties": [
+    {
+      "name": "gemini.api.key",
+      "type": "java.lang.String",
+      "description": "API Key kết nối dịch vụ Google Gemini AI."
+    },
+    {
+      "name": "gemini.api.url",
+      "type": "java.lang.String",
+      "description": "Đường dẫn Endpoint của Google Gemini API."
+    }
+  ]
+}

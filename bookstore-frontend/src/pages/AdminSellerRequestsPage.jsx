@@ -1,0 +1,439 @@
+import { useEffect, useState } from 'react';
+import { UserCheck, Check, X, ExternalLink, Coins, ShieldCheck, Store, Wallet } from 'lucide-react';
+
+const API_BASE = 'http://localhost:8080';
+
+function getAuthHeaders(isJson = true) {
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('accessToken') ||
+    JSON.parse(localStorage.getItem('user') || '{}')?.accessToken ||
+    '';
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  if (isJson) headers['Content-Type'] = 'application/json';
+  return headers;
+}
+
+function resolveImgUrl(url) {
+  if (!url) return '';
+  if (url.startsWith('http')) return url;
+  return url.startsWith('/uploads/') ? `${API_BASE}${url}` : `${API_BASE}/uploads/${url}`;
+}
+
+export default function AdminSellerRequestsPage() {
+  const [requests, setRequests] = useState([]);
+  const [withdraws, setWithdraws] = useState([]);
+  const [stats, setStats] = useState({
+    totalMarketplaceSales: 0,
+    totalAdminCommission10: 0,
+    totalSellerIncome90: 0,
+    marketplaceOrderItemsCount: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [reqRes, statRes, wdRes] = await Promise.all([
+        fetch(`${API_BASE}/api/admin/seller-requests`, { headers: getAuthHeaders(false) }),
+        fetch(`${API_BASE}/api/admin/commission-stats`, { headers: getAuthHeaders(false) }),
+        fetch(`${API_BASE}/api/admin/withdraws`, { headers: getAuthHeaders(false) }),
+      ]);
+      if (reqRes.ok) setRequests(await reqRes.json());
+      if (statRes.ok) setStats(await statRes.json());
+      if (wdRes.ok) setWithdraws(await wdRes.json());
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleApprove = async (id) => {
+    if (!window.confirm('Xác nhận đã nhận đủ 2.000.000đ tiền cọc và cấp quyền Người bán?')) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/seller-requests/${id}/approve`, {
+        method: 'PUT',
+        headers: getAuthHeaders(false),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Lỗi duyệt yêu cầu');
+      alert(data.message);
+      loadData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleReject = async (id) => {
+    const reason = window.prompt(
+      'Nhập lý do từ chối:',
+      'Ảnh biên lai chuyển khoản 2.000.000đ chưa hợp lệ'
+    );
+    if (reason === null) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/seller-requests/${id}/reject`, {
+        method: 'PUT',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ adminNote: reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Lỗi từ chối');
+      alert(data.message);
+      loadData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleApproveWithdraw = async (id) => {
+    const note = window.prompt(
+      'Nhập ghi chú / mã giao dịch chuyển khoản cho Shop:',
+      'Đã chuyển khoản thanh toán doanh thu (90%)'
+    );
+    if (note === null) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/withdraws/${id}/approve`, {
+        method: 'PUT',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ adminNote: note }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Lỗi duyệt rút tiền');
+      alert(data.message);
+      loadData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleRejectWithdraw = async (id) => {
+    const reason = window.prompt(
+      'Nhập lý do từ chối (tiền sẽ tự động hoàn lại vào ví Shop):',
+      'Sai số tài khoản ngân hàng nhận tiền'
+    );
+    if (reason === null) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/withdraws/${id}/reject`, {
+        method: 'PUT',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ adminNote: reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Lỗi từ chối rút tiền');
+      alert(data.message);
+      loadData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const approvedCount = requests.filter((r) => r.status === 'APPROVED').length;
+  const totalDepositHeld = approvedCount * 2000000;
+  const formatVnd = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+
+  return (
+    <div style={{ maxWidth: 1180, margin: '24px auto', padding: '0 16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
+        <UserCheck size={28} color="#4f46e5" />
+        <h2 style={{ margin: 0 }}>Quản trị Sàn & Xét duyệt Người bán (Cọc 2tr — Hoa hồng 10%)</h2>
+      </div>
+
+      {/* 3 thẻ tổng hợp tài chính sàn cho Admin */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: 16,
+          marginBottom: 24,
+        }}
+      >
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #059669, #10b981)',
+            color: '#fff',
+            borderRadius: 14,
+            padding: 20,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: 0.9 }}>
+            <Coins size={20} /> Hoa hồng sàn Admin nhận (10%)
+          </div>
+          <div style={{ fontSize: 26, fontWeight: 700, marginTop: 8 }}>
+            {formatVnd(stats.totalAdminCommission10)}
+          </div>
+          <div style={{ fontSize: 12, marginTop: 6, opacity: 0.9 }}>
+            Trích 10% từ tổng {formatVnd(stats.totalMarketplaceSales)} doanh số các shop
+          </div>
+        </div>
+
+        <div
+          style={{
+            background: 'var(--card-bg, #fff)',
+            border: '1px solid #e2e8f0',
+            borderRadius: 14,
+            padding: 20,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#4f46e5', fontWeight: 600 }}>
+            <ShieldCheck size={20} /> Tổng quỹ ký quỹ đang giữ
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8, color: '#0f172a' }}>
+            {formatVnd(totalDepositHeld)}
+          </div>
+          <div style={{ fontSize: 12, marginTop: 6, color: '#64748b' }}>
+            Từ {approvedCount} gian hàng đã ký quỹ 2.000.000đ/shop
+          </div>
+        </div>
+
+        <div
+          style={{
+            background: 'var(--card-bg, #fff)',
+            border: '1px solid #e2e8f0',
+            borderRadius: 14,
+            padding: 20,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#d97706', fontWeight: 600 }}>
+            <Store size={20} /> Doanh thu đã chia cho Shop (90%)
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8, color: '#0f172a' }}>
+            {formatVnd(stats.totalSellerIncome90)}
+          </div>
+          <div style={{ fontSize: 12, marginTop: 6, color: '#64748b' }}>
+            Trên tổng {stats.marketplaceOrderItemsCount} lượt sách bán qua các shop
+          </div>
+        </div>
+      </div>
+
+      {/* BẢNG DUYỆT RÚT TIỀN CỦA NGƯỜI BÁN */}
+      <div
+        style={{
+          background: 'var(--card-bg, #fff)',
+          borderRadius: 16,
+          padding: 20,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
+          overflowX: 'auto',
+          marginBottom: 24,
+          border: '1px solid #e0e7ff',
+        }}
+      >
+        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8, color: '#1e1b4b' }}>
+          <Wallet size={20} color="#4f46e5" /> Yêu cầu rút doanh thu của Người bán ({withdraws.length})
+        </h3>
+        {withdraws.length === 0 ? (
+          <p style={{ color: '#64748b', margin: 0 }}>Chưa có yêu cầu rút tiền nào từ các gian hàng.</p>
+        ) : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid #e2e8f0', background: '#f8fafc' }}>
+                <th style={{ padding: 12 }}>Người bán</th>
+                <th style={{ padding: 12 }}>Số tiền rút</th>
+                <th style={{ padding: 12 }}>Tài khoản ngân hàng nhận</th>
+                <th style={{ padding: 12 }}>Thời gian gửi</th>
+                <th style={{ padding: 12 }}>Trạng thái</th>
+                <th style={{ padding: 12 }}>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {withdraws.map((w) => (
+                <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                  <td style={{ padding: 12 }}>
+                    <strong>{w.seller?.username}</strong>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>{w.seller?.email}</div>
+                  </td>
+                  <td style={{ padding: 12, fontWeight: 700, color: '#4f46e5' }}>
+                    {formatVnd(w.amount)}
+                  </td>
+                  <td style={{ padding: 12, fontSize: 13 }}>{w.bankInfo}</td>
+                  <td style={{ padding: 12, fontSize: 13, color: '#64748b' }}>
+                    {w.createdAt ? String(w.createdAt).replace('T', ' ').substring(0, 16) : ''}
+                  </td>
+                  <td style={{ padding: 12 }}>
+                    {w.status === 'PENDING' && (
+                      <span style={{ color: '#d97706', fontWeight: 600 }}>Chờ chuyển khoản</span>
+                    )}
+                    {w.status === 'APPROVED' && (
+                      <span style={{ color: '#059669', fontWeight: 600 }}>Đã thanh toán</span>
+                    )}
+                    {w.status === 'REJECTED' && (
+                      <span style={{ color: '#dc2626', fontWeight: 600 }}>Từ chối (Đã hoàn ví)</span>
+                    )}
+                  </td>
+                  <td style={{ padding: 12 }}>
+                    {w.status === 'PENDING' ? (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => handleApproveWithdraw(w.id)}
+                          style={{
+                            background: '#10b981',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <Check size={15} /> Đã chuyển tiền
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectWithdraw(w.id)}
+                          style={{
+                            background: '#ef4444',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <X size={15} /> Từ chối
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: 12, color: '#64748b' }}>{w.adminNote || 'Đã xử lý'}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Bảng duyệt hồ sơ mở gian hàng */}
+      <div
+        style={{
+          background: 'var(--card-bg, #fff)',
+          borderRadius: 16,
+          padding: 20,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
+          overflowX: 'auto',
+        }}
+      >
+        <h3 style={{ marginTop: 0 }}>Danh sách hồ sơ đăng ký mở gian hàng</h3>
+        {loading ? (
+          <p>Đang tải danh sách yêu cầu...</p>
+        ) : requests.length === 0 ? (
+          <p style={{ color: '#64748b' }}>Chưa có yêu cầu đăng ký bán sách nào.</p>
+        ) : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid #e2e8f0' }}>
+                <th style={{ padding: 12 }}>Tài khoản</th>
+                <th style={{ padding: 12 }}>Tên gian hàng</th>
+                <th style={{ padding: 12 }}>SĐT & Ngân hàng nhận 90%</th>
+                <th style={{ padding: 12 }}>Biên lai cọc 2.000.000đ</th>
+                <th style={{ padding: 12 }}>Trạng thái</th>
+                <th style={{ padding: 12 }}>Xét duyệt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {requests.map((r) => (
+                <tr key={r.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                  <td style={{ padding: 12 }}>
+                    <strong>{r.user?.username}</strong>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>{r.user?.email}</div>
+                  </td>
+                  <td style={{ padding: 12, fontWeight: 600 }}>{r.shopName}</td>
+                  <td style={{ padding: 12, fontSize: 13 }}>
+                    <div>SĐT: {r.phone}</div>
+                    <div style={{ color: '#475569' }}>NH: {r.bankInfo}</div>
+                  </td>
+                  <td style={{ padding: 12 }}>
+                    {r.depositProofUrl ? (
+                      <a
+                        href={resolveImgUrl(r.depositProofUrl)}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      >
+                        <img
+                          src={resolveImgUrl(r.depositProofUrl)}
+                          alt="Biên lai"
+                          style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6 }}
+                        />
+                        <ExternalLink size={14} />
+                      </a>
+                    ) : (
+                      'Không có'
+                    )}
+                  </td>
+                  <td style={{ padding: 12 }}>
+                    {r.status === 'PENDING' && (
+                      <span style={{ color: '#d97706', fontWeight: 600 }}>Chờ duyệt</span>
+                    )}
+                    {r.status === 'APPROVED' && (
+                      <span style={{ color: '#059669', fontWeight: 600 }}>Đã duyệt</span>
+                    )}
+                    {r.status === 'REJECTED' && (
+                      <span style={{ color: '#dc2626', fontWeight: 600 }}>Từ chối</span>
+                    )}
+                  </td>
+                  <td style={{ padding: 12 }}>
+                    {r.status === 'PENDING' ? (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => handleApprove(r.id)}
+                          style={{
+                            background: '#10b981',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <Check size={15} /> Duyệt
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReject(r.id)}
+                          style={{
+                            background: '#ef4444',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <X size={15} /> Từ chối
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: 12, color: '#94a3b8' }}>Đã xử lý</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

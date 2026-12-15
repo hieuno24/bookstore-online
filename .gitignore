@@ -1,0 +1,16 @@
+﻿node_modules/
+dist/
+build/
+target/
+*.log
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.env
+.env.local
+*.jar
+*.war
+**/application-secret.properties
+*.sql
+uploads/
