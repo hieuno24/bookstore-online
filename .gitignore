@@ -13,4 +13,3 @@ target/
 *.war
 **/application-secret.properties
 *.sql
-uploads/

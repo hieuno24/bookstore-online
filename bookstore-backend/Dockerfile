@@ -7,5 +7,6 @@ RUN mvn clean package -DskipTests
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
+COPY uploads ./uploads
 EXPOSE 8080
 ENTRYPOINT ["java", "-Xmx350m", "-Xms128m", "-jar", "app.jar"]
