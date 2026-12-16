@@ -33,6 +33,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/**", "/uploads/**").permitAll()
+                .requestMatchers("/error").permitAll()
                 .requestMatchers("/api/chat/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/books/**", "/api/categories/**", "/api/reviews/**", "/api/shipping-methods", "/api/payment-methods").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/books/**").hasAnyRole("ADMIN", "SELLER")

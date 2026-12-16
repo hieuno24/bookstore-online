@@ -5,10 +5,11 @@ import com.bookstore.entity.WithdrawRequest;
 import com.bookstore.repository.UserRepository;
 import com.bookstore.repository.WithdrawRequestRepository;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.security.Principal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -25,14 +26,44 @@ public class WithdrawController {
         this.userRepo = userRepo;
     }
 
-    private User getCurrentUser(Principal principal) {
-        if (principal == null) {
+    private User getCurrentUser(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
             throw new RuntimeException("Bạn chưa đăng nhập!");
         }
+
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof User u) {
+            return userRepo.findById(u.getId()).orElse(u);
+        }
+
+        String identifier = (principal instanceof UserDetails ud)
+                ? ud.getUsername()
+                : authentication.getName();
+
+        if (identifier == null || identifier.isBlank()) {
+            throw new RuntimeException("Không xác định được thông tin đăng nhập!");
+        }
+
+        String key = identifier.trim();
         return userRepo.findAll().stream()
-                .filter(u -> u.getUsername() != null && u.getUsername().equals(principal.getName()))
+                .filter(u -> (u.getUsername() != null && u.getUsername().equalsIgnoreCase(key))
+                        || (u.getEmail() != null && u.getEmail().equalsIgnoreCase(key))
+                        || String.valueOf(u.getId()).equals(key))
                 .findFirst()
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản!"));
+    }
+
+    private boolean hasRole(User user, String... allowedRoles) {
+        if (user == null || user.getRole() == null) {
+            return false;
+        }
+        String normalizedRole = user.getRole().replace("ROLE_", "").trim();
+        for (String allowed : allowedRoles) {
+            if (allowed.equalsIgnoreCase(normalizedRole)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private double getUserWallet(User user) {
@@ -64,16 +95,16 @@ public class WithdrawController {
 
     // Người bán xem lịch sử rút tiền của mình
     @GetMapping("/seller/withdraws")
-    public ResponseEntity<List<WithdrawRequest>> getMyWithdraws(Principal principal) {
-        User user = getCurrentUser(principal);
+    public ResponseEntity<List<WithdrawRequest>> getMyWithdraws(Authentication authentication) {
+        User user = getCurrentUser(authentication);
         return ResponseEntity.ok(withdrawRepo.findBySellerIdOrderByCreatedAtDesc(user.getId()));
     }
 
     // Người bán tạo yêu cầu rút tiền từ Ví doanh thu (90%)
     @PostMapping("/seller/withdraw")
-    public ResponseEntity<?> createWithdrawRequest(@RequestBody Map<String, Object> body, Principal principal) {
-        User user = getCurrentUser(principal);
-        if (!"ROLE_SELLER".equals(user.getRole())) {
+    public ResponseEntity<?> createWithdrawRequest(@RequestBody Map<String, Object> body, Authentication authentication) {
+        User user = getCurrentUser(authentication);
+        if (!hasRole(user, "SELLER", "ADMIN")) {
             return ResponseEntity.badRequest().body(Map.of("message", "Chỉ tài khoản Người bán mới có thể tạo lệnh rút tiền!"));
         }
 
@@ -116,9 +147,9 @@ public class WithdrawController {
 
     // Admin xem toàn bộ yêu cầu rút tiền
     @GetMapping("/admin/withdraws")
-    public ResponseEntity<?> getAllWithdraws(Principal principal) {
-        User admin = getCurrentUser(principal);
-        if (!"ROLE_ADMIN".equals(admin.getRole())) {
+    public ResponseEntity<?> getAllWithdraws(Authentication authentication) {
+        User admin = getCurrentUser(authentication);
+        if (!hasRole(admin, "ADMIN")) {
             return ResponseEntity.status(403).body(Map.of("message", "Không có quyền truy cập!"));
         }
         return ResponseEntity.ok(withdrawRepo.findAllByOrderByCreatedAtDesc());
@@ -128,9 +159,9 @@ public class WithdrawController {
     @PutMapping("/admin/withdraws/{id}/approve")
     public ResponseEntity<?> approveWithdraw(@PathVariable Long id,
                                              @RequestBody(required = false) Map<String, String> body,
-                                             Principal principal) {
-        User admin = getCurrentUser(principal);
-        if (!"ROLE_ADMIN".equals(admin.getRole())) {
+                                             Authentication authentication) {
+        User admin = getCurrentUser(authentication);
+        if (!hasRole(admin, "ADMIN")) {
             return ResponseEntity.status(403).body(Map.of("message", "Không có quyền truy cập!"));
         }
 
@@ -157,9 +188,9 @@ public class WithdrawController {
     @PutMapping("/admin/withdraws/{id}/reject")
     public ResponseEntity<?> rejectWithdraw(@PathVariable Long id,
                                             @RequestBody(required = false) Map<String, String> body,
-                                            Principal principal) {
-        User admin = getCurrentUser(principal);
-        if (!"ROLE_ADMIN".equals(admin.getRole())) {
+                                            Authentication authentication) {
+        User admin = getCurrentUser(authentication);
+        if (!hasRole(admin, "ADMIN")) {
             return ResponseEntity.status(403).body(Map.of("message", "Không có quyền truy cập!"));
         }
 

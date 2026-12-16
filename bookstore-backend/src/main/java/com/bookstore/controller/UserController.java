@@ -4,6 +4,7 @@ import com.bookstore.entity.User;
 import com.bookstore.repository.UserRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,17 +22,44 @@ public class UserController {
         this.passwordEncoder = passwordEncoder;
     }
 
+    private User getCurrentUser(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof User u) {
+            return userRepository.findById(u.getId()).orElse(u);
+        }
+
+        String identifier = (principal instanceof UserDetails ud)
+                ? ud.getUsername()
+                : authentication.getName();
+
+        if (identifier == null || identifier.isBlank()) {
+            return null;
+        }
+
+        String key = identifier.trim();
+        return userRepository.findAll().stream()
+                .filter(u -> (u.getUsername() != null && u.getUsername().equalsIgnoreCase(key))
+                        || (u.getEmail() != null && u.getEmail().equalsIgnoreCase(key))
+                        || String.valueOf(u.getId()).equals(key))
+                .findFirst()
+                .orElse(null);
+    }
+
     @PutMapping("/change-password")
     public ResponseEntity<?> changePassword(
             @RequestBody Map<String, String> body,
             Authentication authentication
     ) {
-        if (authentication == null || authentication.getName() == null) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
             return ResponseEntity.status(401)
-                    .body(Map.of("message", "Phiên đăng nhập hết hạn, vui lòng đăng nhập lại."));
+                    .body(Map.of("message", "Phiên đăng nhập hết hạn hoặc không tìm thấy tài khoản, vui lòng đăng nhập lại."));
         }
 
-        String username = authentication.getName();
         String currentPassword = body.get("currentPassword");
         String newPassword = body.get("newPassword");
 
@@ -44,9 +72,6 @@ public class UserController {
             return ResponseEntity.badRequest()
                     .body(Map.of("message", "Mật khẩu mới phải có tối thiểu 6 ký tự."));
         }
-
-        User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài khoản người dùng."));
 
         if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
             return ResponseEntity.badRequest()
