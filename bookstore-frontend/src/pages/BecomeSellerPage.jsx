@@ -330,7 +330,7 @@ export default function BecomeSellerPage() {
             <p style={{ fontSize: 13, color: '#475569', marginTop: 10, lineHeight: 1.5 }}>
               Ngân hàng: <b>MB Bank</b>
               <br />
-              Số TK: <b>0987654321</b> (BOOKSTORE ADMIN)
+              Số TK: <b>001298745690</b> (NGUYEN TRUNG HIEU)
               <br />
               Số tiền: <b>2.000.000 đ</b>
               <br />
