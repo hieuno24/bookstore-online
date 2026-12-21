@@ -1009,7 +1009,23 @@ export default function CheckoutPage({ cart, setCart }) {
 
               <div className="vietqr-body">
                 <div className="vietqr-img-box">
-                  <img src="/MB.jpg" alt="Mã QR thanh toán" />
+                  <img
+                 src={`https://img.vietqr.io/image/${SHOP_BANK.bankId}-${SHOP_BANK.accountNo}-compact2.png?amount=${Math.max(
+                   0,
+                   Math.round(Number(finalTotal) || 0)
+                 )}&addInfo=${encodeURIComponent(
+                   transferContent
+                 )}&accountName=${encodeURIComponent(SHOP_BANK.accountName)}`}
+                 alt="Mã QR thanh toán"
+                 style={{
+                   width: '100%',
+                   maxWidth: 230,
+                   height: 'auto',
+                   borderRadius: 10,
+                   margin: '0 auto',
+                   display: 'block',
+                 }}
+               />
                   <small>Mở App Ngân hàng bất kỳ để quét</small>
                 </div>
 
