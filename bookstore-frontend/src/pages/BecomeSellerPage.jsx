@@ -111,7 +111,7 @@ export default function BecomeSellerPage() {
     }
   };
 
-  const qrUrl = `https://img.vietqr.io/image/MB-0987654321-compact2.png?amount=2000000&addInfo=${encodeURIComponent(
+  const qrUrl = `https://img.vietqr.io/image/MB-001298745690-compact2.png?amount=2000000&addInfo=${encodeURIComponent(
     `COC BAN SACH ${user?.username || ''}`
   )}`;
 
