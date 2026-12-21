@@ -21,6 +21,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.text.NumberFormat;
+import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,10 +38,12 @@ public class ChatController {
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
 
-    @Value("${gemini.api.url:https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent}")
+    @Value("${gemini.api.url:https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent}")
     private String geminiApiUrl;
 
-    private final HttpClient httpClient = HttpClient.newHttpClient();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
     public ChatController(BookRepository bookRepo,
                           CategoryRepository catRepo,
@@ -99,10 +102,16 @@ public class ChatController {
             Map<String, Object> aiResult = callGeminiAI(userMessage, storeContext, allBooks);
             return ResponseEntity.ok(aiResult);
         } catch (Exception e) {
+            // Vẫn ghi log chi tiết trên server/Render Logs để dễ kiểm tra khi cần
+            System.err.println("[ChatController] Lỗi gọi Gemini AI: " + e.getMessage());
             e.printStackTrace();
-            String detail = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
+
             Map<String, Object> fallback = fallbackLocalSearch(userMessage, allBooks);
-            fallback.put("reply", "(Lỗi AI: " + detail + ") " + fallback.get("reply"));
+            @SuppressWarnings("unchecked")
+            List<BookCard> books = (List<BookCard>) fallback.get("books");
+            if (books == null || books.isEmpty()) {
+                fallback.put("reply", "Hiện trợ lý AI đang hơi bận một chút, bạn thử gửi lại câu hỏi sau vài giây hoặc nhập tên sách/thể loại cần tìm nhé!");
+            }
             return ResponseEntity.ok(fallback);
         }
     }
@@ -157,6 +166,23 @@ public class ChatController {
         return sb.toString();
     }
 
+    private HttpRequest buildGeminiRequest(String baseUrl, String cleanKey, String requestJson, boolean useQueryKey) {
+        String targetUrl = useQueryKey
+                ? baseUrl + (baseUrl.contains("?") ? "&" : "?") + "key=" + URLEncoder.encode(cleanKey, StandardCharsets.UTF_8)
+                : baseUrl;
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(targetUrl))
+                .timeout(Duration.ofSeconds(25))
+                .header("Content-Type", "application/json; charset=UTF-8")
+                .POST(HttpRequest.BodyPublishers.ofString(requestJson, StandardCharsets.UTF_8));
+
+        if (!useQueryKey) {
+            builder.header("x-goog-api-key", cleanKey);
+        }
+        return builder.build();
+    }
+
     private Map<String, Object> callGeminiAI(String userMessage, String storeContext, List<Book> allBooks) throws Exception {
         String systemPrompt =
                 "Bạn là trợ lý ảo thông minh và thân thiện của nhà sách trực tuyến BookStore Online.\n" +
@@ -177,33 +203,44 @@ public class ChatController {
         String cleanKey = geminiApiKey.trim();
         String baseUrl = geminiApiUrl.trim();
 
-        // Thử gửi khóa qua Header x-goog-api-key trước
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(baseUrl))
-                .header("Content-Type", "application/json; charset=UTF-8")
-                .header("x-goog-api-key", cleanKey)
-                .POST(HttpRequest.BodyPublishers.ofString(requestJson, StandardCharsets.UTF_8))
-                .build();
+        HttpResponse<String> response = null;
+        boolean useQueryKey = false;
+        int maxAttempts = 3;
 
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            HttpRequest request = buildGeminiRequest(baseUrl, cleanKey, requestJson, useQueryKey);
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int code = response.statusCode();
 
-        // Nếu bị từ chối xác thực, thử lại bằng tham số ?key= trên URL
-        if (response.statusCode() == 400 || response.statusCode() == 401 || response.statusCode() == 403) {
-            String urlWithKey = baseUrl + "?key=" + URLEncoder.encode(cleanKey, StandardCharsets.UTF_8);
-            HttpRequest retryRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(urlWithKey))
-                    .header("Content-Type", "application/json; charset=UTF-8")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestJson, StandardCharsets.UTF_8))
-                    .build();
-            response = httpClient.send(retryRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // Nếu bị từ chối xác thực khi gửi qua header, thử ngay lại bằng tham số ?key= trên URL
+            if (!useQueryKey && (code == 400 || code == 401 || code == 403)) {
+                useQueryKey = true;
+                request = buildGeminiRequest(baseUrl, cleanKey, requestJson, true);
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                code = response.statusCode();
+            }
+
+            // Nếu máy chủ Google quá tải tạm thời thì chờ ngắn và tự thử lại
+            if ((code == 429 || code == 500 || code == 502 || code == 503 || code == 504) && attempt < maxAttempts) {
+                System.err.println("[ChatController] Gemini trả HTTP " + code + ", thử lại lần " + (attempt + 1) + "/" + maxAttempts);
+                try {
+                    Thread.sleep(attempt * 1200L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                continue;
+            }
+            break;
         }
 
-        if (response.statusCode() >= 400) {
-            String apiErr = extractJsonStringValue(response.body(), "message");
+        if (response == null || response.statusCode() >= 400) {
+            int status = (response != null) ? response.statusCode() : 0;
+            String apiErr = (response != null) ? extractJsonStringValue(response.body(), "message") : null;
             if (apiErr == null || apiErr.isBlank()) {
-                apiErr = "HTTP " + response.statusCode();
+                apiErr = "HTTP " + status;
             }
-            throw new RuntimeException("HTTP " + response.statusCode() + " - " + apiErr);
+            throw new RuntimeException("HTTP " + status + " - " + apiErr);
         }
 
         String rawAiText = extractJsonStringValue(response.body(), "text");
