@@ -13,6 +13,7 @@ import {
   BadgeCheck,
   Lock,
   ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -35,29 +36,85 @@ export default function BookDetailPage({ onAddToCart }) {
   const [comment, setComment] = useState('');
   const [hasPurchased, setHasPurchased] = useState(false);
   const [checkingPurchase, setCheckingPurchase] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [errorState, setErrorState] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   const imgBase = import.meta.env.VITE_IMAGE_BASE_URL || 'http://localhost:8080/uploads';
 
-  const loadData = async () => {
-    const [bookRes, revRes] = await Promise.all([
-      axiosClient.get(`/books/${id}`),
-      axiosClient.get(`/reviews/book/${id}`),
-    ]);
-    setBook(bookRes.data);
-    setReviews(revRes.data);
-    if (bookRes.data.images?.length > 0) {
-      setActiveImg(bookRes.data.images[0].imageUrl);
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchBookDetail = async () => {
+      setLoading(true);
+      setErrorState(null);
+      setBook(null);
+      setReviews([]);
+      setActiveImg('');
+      setHasPurchased(false);
+
+      try {
+        const bookRes = await axiosClient.get(`/books/${id}`);
+        if (cancelled) return;
+
+        const bookData = bookRes.data;
+        if (!bookData) {
+          setErrorState({ type: 'NOT_FOUND', message: '' });
+          return;
+        }
+
+        setBook(bookData);
+        setActiveImg(bookData.images?.length > 0 ? bookData.images[0].imageUrl : '');
+
+        try {
+          const revRes = await axiosClient.get(`/reviews/book/${id}`);
+          if (!cancelled) {
+            setReviews(Array.isArray(revRes.data) ? revRes.data : []);
+          }
+        } catch {
+          if (!cancelled) setReviews([]);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const status = err.response?.status;
+        if (status === 404 || status === 410) {
+          setErrorState({
+            type: 'NOT_FOUND',
+            message: err.response?.data?.message || '',
+          });
+        } else {
+          setErrorState({
+            type: 'ERROR',
+            message:
+              err.response?.data?.message ||
+              'Không thể tải thông tin sách lúc này. Vui lòng kiểm tra kết nối và thử lại.',
+          });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    fetchBookDetail();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, retryKey]);
+
+  const refreshReviews = async () => {
+    try {
+      const revRes = await axiosClient.get(`/reviews/book/${id}`);
+      setReviews(Array.isArray(revRes.data) ? revRes.data : []);
+    } catch {
+      // Giữ nguyên danh sách hiện tại nếu tải lại đánh giá lỗi tạm thời
     }
   };
 
-  useEffect(() => {
-    loadData();
-  }, [id]);
-
   // Kiểm tra tài khoản hiện tại đã từng đặt mua cuốn sách này (và đơn không bị hủy) hay chưa
   useEffect(() => {
-    if (!user) {
+    if (!user || !book?.id || book?.active === false) {
       setHasPurchased(false);
+      setCheckingPurchase(false);
       return;
     }
 
@@ -88,7 +145,7 @@ export default function BookDetailPage({ onAddToCart }) {
     return () => {
       isMounted = false;
     };
-  }, [user, id]);
+  }, [user, id, book?.id, book?.active]);
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
@@ -108,18 +165,86 @@ export default function BookDetailPage({ onAddToCart }) {
         comment,
       });
       setComment('');
-      loadData();
+      await refreshReviews();
     } catch (err) {
       alert(err.response?.data?.message || 'Không thể gửi đánh giá lúc này.');
     }
   };
 
-  if (!book) return <p>Đang tải thông tin sách...</p>;
+  if (loading) return <p>Đang tải thông tin sách...</p>;
+
+  if (errorState) {
+    const isNotFound = errorState.type === 'NOT_FOUND';
+    return (
+      <div>
+        <Link to="/" className="btn-secondary" style={{ marginBottom: 16 }}>
+          <ArrowLeft size={16} /> Quay lại cửa hàng
+        </Link>
+
+        <div
+          className="card"
+          style={{
+            maxWidth: 620,
+            margin: '32px auto',
+            padding: '36px 28px',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              width: 58,
+              height: 58,
+              borderRadius: '50%',
+              background: isNotFound ? '#fef3c7' : '#fee2e2',
+              color: isNotFound ? '#b45309' : '#dc2626',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 14,
+            }}
+          >
+            <AlertTriangle size={30} />
+          </div>
+
+          <h2 style={{ margin: '0 0 8px', color: '#0f172a' }}>
+            {isNotFound
+              ? 'Sách này đã ngừng kinh doanh hoặc không còn tồn tại'
+              : 'Không thể tải thông tin sách'}
+          </h2>
+          <p style={{ margin: '0 0 22px', color: '#64748b', lineHeight: 1.6 }}>
+            {errorState.message ||
+              (isNotFound
+                ? 'Gian hàng cung cấp cuốn sách này có thể đã đóng cửa hoặc sản phẩm đã được ẩn khỏi hệ thống.'
+                : 'Đã xảy ra lỗi kết nối máy chủ. Vui lòng thử lại sau ít phút.')}
+          </p>
+
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {!isNotFound && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setRetryKey((k) => k + 1)}
+              >
+                Thử lại
+              </button>
+            )}
+            <Link to="/" className="btn-secondary">
+              <ArrowLeft size={16} /> Quay lại cửa hàng
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!book) return null;
 
   const shopName = normalizeShopName(book.shopDisplayName);
   const isOfficial = shopName === 'BookStore Official';
   const stockCount = Number(book.stock ?? 0);
   const isOutOfStock = stockCount <= 0;
+  const isInactive = book.active === false;
+  const isUnavailable = isOutOfStock || isInactive;
   const avgRating =
     reviews.length > 0
       ? (reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / reviews.length).toFixed(1)
@@ -130,6 +255,26 @@ export default function BookDetailPage({ onAddToCart }) {
       <Link to="/" className="btn-secondary" style={{ marginBottom: 16 }}>
         <ArrowLeft size={16} /> Quay lại cửa hàng
       </Link>
+
+      {isInactive && (
+        <div
+          style={{
+            background: '#fef2f2',
+            border: '1px solid #fca5a5',
+            color: '#b91c1c',
+            borderRadius: 12,
+            padding: '12px 16px',
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontWeight: 600,
+          }}
+        >
+          <AlertTriangle size={18} />
+          Cuốn sách này đã ngừng kinh doanh (đã ẩn khỏi cửa hàng) và không thể đặt mua mới.
+        </div>
+      )}
 
       <div className="detail-layout card">
         <div>
@@ -223,16 +368,20 @@ export default function BookDetailPage({ onAddToCart }) {
           <button
             type="button"
             className="btn-primary"
-            disabled={isOutOfStock}
+            disabled={isUnavailable}
             style={
-              isOutOfStock
+              isUnavailable
                 ? { background: '#94a3b8', cursor: 'not-allowed', opacity: 0.85 }
                 : undefined
             }
             onClick={() => onAddToCart(book)}
           >
             <ShoppingCart size={18} />
-            {!isOutOfStock ? 'Thêm vào giỏ hàng' : 'Hết hàng'}
+            {isInactive
+              ? 'Đã ngừng kinh doanh'
+              : !isOutOfStock
+                ? 'Thêm vào giỏ hàng'
+                : 'Hết hàng'}
           </button>
         </div>
       </div>
@@ -317,7 +466,7 @@ export default function BookDetailPage({ onAddToCart }) {
               <Lock size={16} color="#d97706" /> Chỉ khách hàng đã đặt mua cuốn sách này mới có thể
               gửi đánh giá.
             </span>
-            {!isOutOfStock && (
+            {!isUnavailable && (
               <button
                 type="button"
                 className="btn-primary"
@@ -394,7 +543,7 @@ export default function BookDetailPage({ onAddToCart }) {
                     </span>
                   </div>
                   <span className="stars">
-                    {Array.from({ length: r.rating }).map((_, idx) => (
+                    {Array.from({ length: Number(r.rating || 0) }).map((_, idx) => (
                       <Star key={idx} size={15} fill="#f59e0b" color="#f59e0b" />
                     ))}
                   </span>

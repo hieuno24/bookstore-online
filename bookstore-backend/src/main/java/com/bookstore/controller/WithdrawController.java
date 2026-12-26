@@ -7,6 +7,7 @@ import com.bookstore.repository.WithdrawRequestRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -66,42 +67,28 @@ public class WithdrawController {
         return false;
     }
 
-    private double getUserWallet(User user) {
-        try {
-            Object val = user.getClass().getMethod("getWalletBalance").invoke(user);
-            if (val instanceof Number n) {
-                return n.doubleValue();
-            }
-        } catch (Exception ignored) {
-        }
-        return 0.0;
+    private BigDecimal getUserWallet(User user) {
+        return user.getWalletBalance() != null ? user.getWalletBalance() : BigDecimal.ZERO;
     }
 
-    private void setUserWallet(User user, double newBalance) {
-        try {
-            var getter = user.getClass().getMethod("getWalletBalance");
-            Class<?> returnType = getter.getReturnType();
-            if (returnType == BigDecimal.class) {
-                user.getClass().getMethod("setWalletBalance", BigDecimal.class)
-                        .invoke(user, BigDecimal.valueOf(Math.round(newBalance)));
-            } else if (returnType == Double.class || returnType == double.class) {
-                user.getClass().getMethod("setWalletBalance", returnType)
-                        .invoke(user, newBalance);
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("Không thể cập nhật số dư ví: " + e.getMessage());
-        }
+    private BigDecimal getUserDeposit(User user) {
+        return user.getDepositAmount() != null ? user.getDepositAmount() : BigDecimal.ZERO;
     }
 
-    // Người bán xem lịch sử rút tiền của mình
+    private boolean isDepositRefund(WithdrawRequest req) {
+        return "DEPOSIT_REFUND".equalsIgnoreCase(req.getRequestType());
+    }
+
+    // Người bán (hoặc người vừa hủy bán muốn theo dõi hoàn cọc) xem lịch sử yêu cầu của mình
     @GetMapping("/seller/withdraws")
     public ResponseEntity<List<WithdrawRequest>> getMyWithdraws(Authentication authentication) {
         User user = getCurrentUser(authentication);
         return ResponseEntity.ok(withdrawRepo.findBySellerIdOrderByCreatedAtDesc(user.getId()));
     }
 
-    // Người bán tạo yêu cầu rút tiền từ Ví doanh thu (90%)
+    // Người bán tạo yêu cầu rút tiền từ Ví doanh thu
     @PostMapping("/seller/withdraw")
+    @Transactional
     public ResponseEntity<?> createWithdrawRequest(@RequestBody Map<String, Object> body, Authentication authentication) {
         User user = getCurrentUser(authentication);
         if (!hasRole(user, "SELLER", "ADMIN")) {
@@ -115,37 +102,41 @@ public class WithdrawController {
         }
         String bankInfo = String.valueOf(body.getOrDefault("bankInfo", "")).trim();
 
-        if (amount < 50000) {
+        if (Double.isNaN(amount) || Double.isInfinite(amount) || amount < 50000) {
             return ResponseEntity.badRequest().body(Map.of("message", "Số tiền rút tối thiểu là 50.000 đ!"));
         }
         if (bankInfo.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Vui lòng nhập thông tin tài khoản ngân hàng nhận tiền!"));
         }
 
-        double currentBalance = getUserWallet(user);
-        if (amount > currentBalance) {
+        BigDecimal currentBalance = getUserWallet(user);
+        BigDecimal requestAmount = BigDecimal.valueOf(Math.round(amount));
+        if (requestAmount.compareTo(currentBalance) > 0) {
             return ResponseEntity.badRequest().body(Map.of("message", "Số dư ví hiện tại không đủ để rút số tiền này!"));
         }
 
         // Trừ tạm số dư ví của người bán
-        setUserWallet(user, currentBalance - amount);
+        BigDecimal newBalance = currentBalance.subtract(requestAmount);
+        user.setWalletBalance(newBalance);
         userRepo.save(user);
 
         WithdrawRequest req = new WithdrawRequest();
         req.setSeller(user);
-        req.setAmount(amount);
+        req.setAmount(requestAmount.doubleValue());
         req.setBankInfo(bankInfo);
         req.setStatus("PENDING");
+        req.setRequestType("REVENUE_WITHDRAW");
+        req.setNote("Rút doanh thu bán sách");
         req.setCreatedAt(LocalDateTime.now());
         withdrawRepo.save(req);
 
         return ResponseEntity.ok(Map.of(
-                "message", "Đã gửi yêu cầu rút " + String.format("%,.0f", amount) + " đ! Đang chờ Admin xác nhận chuyển khoản.",
-                "newWalletBalance", currentBalance - amount
+                "message", "Đã gửi yêu cầu rút " + String.format("%,.0f", requestAmount.doubleValue()) + " đ! Đang chờ Admin xác nhận chuyển khoản.",
+                "newWalletBalance", newBalance.doubleValue()
         ));
     }
 
-    // Admin xem toàn bộ yêu cầu rút tiền
+    // Admin xem toàn bộ yêu cầu rút tiền & hoàn cọc
     @GetMapping("/admin/withdraws")
     public ResponseEntity<?> getAllWithdraws(Authentication authentication) {
         User admin = getCurrentUser(authentication);
@@ -155,8 +146,9 @@ public class WithdrawController {
         return ResponseEntity.ok(withdrawRepo.findAllByOrderByCreatedAtDesc());
     }
 
-    // Admin xác nhận đã chuyển khoản trả tiền cho Shop
+    // Admin xác nhận đã chuyển khoản (không trừ thêm ví/cọc vì đã trừ tạm lúc tạo yêu cầu)
     @PutMapping("/admin/withdraws/{id}/approve")
+    @Transactional
     public ResponseEntity<?> approveWithdraw(@PathVariable Long id,
                                              @RequestBody(required = false) Map<String, String> body,
                                              Authentication authentication) {
@@ -172,20 +164,29 @@ public class WithdrawController {
             return ResponseEntity.badRequest().body(Map.of("message", "Yêu cầu này đã được xử lý trước đó!"));
         }
 
+        boolean depositRefund = isDepositRefund(req);
+        String defaultNote = depositRefund
+                ? "Admin đã hoàn tiền cọc đóng gian hàng thành công"
+                : "Admin đã chuyển khoản thành công";
         String note = (body != null && body.get("adminNote") != null && !body.get("adminNote").isBlank())
                 ? body.get("adminNote").trim()
-                : "Admin đã chuyển khoản thành công";
+                : defaultNote;
 
         req.setStatus("APPROVED");
         req.setAdminNote(note);
         req.setProcessedAt(LocalDateTime.now());
         withdrawRepo.save(req);
 
-        return ResponseEntity.ok(Map.of("message", "Đã xác nhận thanh toán rút tiền cho gian hàng!"));
+        return ResponseEntity.ok(Map.of(
+                "message", depositRefund
+                        ? "Đã xác nhận hoàn tiền cọc đóng gian hàng cho người bán!"
+                        : "Đã xác nhận thanh toán rút tiền cho gian hàng!"
+        ));
     }
 
-    // Admin từ chối -> tự động hoàn lại tiền vào Ví người bán
+    // Admin từ chối -> hoàn đúng nguồn tiền (REVENUE_WITHDRAW -> ví doanh thu; DEPOSIT_REFUND -> tiền cọc)
     @PutMapping("/admin/withdraws/{id}/reject")
+    @Transactional
     public ResponseEntity<?> rejectWithdraw(@PathVariable Long id,
                                             @RequestBody(required = false) Map<String, String> body,
                                             Authentication authentication) {
@@ -206,7 +207,16 @@ public class WithdrawController {
                 : "Thông tin tài khoản ngân hàng chưa chính xác";
 
         User seller = req.getSeller();
-        setUserWallet(seller, getUserWallet(seller) + req.getAmount());
+        BigDecimal refundAmount = BigDecimal.valueOf(Math.round(req.getAmount() != null ? req.getAmount() : 0.0));
+        boolean depositRefund = isDepositRefund(req);
+
+        if (depositRefund) {
+            // Hoàn lại vào depositAmount, TUYỆT ĐỐI không cộng vào walletBalance
+            seller.setDepositAmount(getUserDeposit(seller).add(refundAmount));
+        } else {
+            // Hoàn lại vào ví doanh thu như cũ
+            seller.setWalletBalance(getUserWallet(seller).add(refundAmount));
+        }
         userRepo.save(seller);
 
         req.setStatus("REJECTED");
@@ -214,6 +224,10 @@ public class WithdrawController {
         req.setProcessedAt(LocalDateTime.now());
         withdrawRepo.save(req);
 
-        return ResponseEntity.ok(Map.of("message", "Đã từ chối yêu cầu và hoàn trả tiền về ví người bán!"));
+        return ResponseEntity.ok(Map.of(
+                "message", depositRefund
+                        ? "Đã từ chối yêu cầu hoàn cọc và hoàn lại vào mục tiền cọc của tài khoản (không cộng vào ví doanh thu)!"
+                        : "Đã từ chối yêu cầu và hoàn trả tiền về ví người bán!"
+        ));
     }
 }

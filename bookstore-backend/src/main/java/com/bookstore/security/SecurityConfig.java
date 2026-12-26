@@ -39,6 +39,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/books/**").hasAnyRole("ADMIN", "SELLER")
                 .requestMatchers(HttpMethod.PUT, "/api/books/**").hasAnyRole("ADMIN", "SELLER")
                 .requestMatchers(HttpMethod.DELETE, "/api/books/**").hasAnyRole("ADMIN", "SELLER")
+                // Cho phép người vừa hủy bán (ROLE_USER) vẫn xem được trạng thái lệnh hoàn cọc của chính mình
+                .requestMatchers(HttpMethod.GET, "/api/seller/withdraws").authenticated()
                 .requestMatchers("/api/seller/**").hasAnyRole("SELLER", "ADMIN")
                 .requestMatchers("/api/seller-requests/**").authenticated()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")

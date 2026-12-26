@@ -6,11 +6,13 @@ import com.bookstore.entity.Order;
 import com.bookstore.entity.OrderItem;
 import com.bookstore.entity.SellerRequest;
 import com.bookstore.entity.User;
+import com.bookstore.entity.WithdrawRequest;
 import com.bookstore.repository.BookRepository;
 import com.bookstore.repository.CategoryRepository;
 import com.bookstore.repository.OrderRepository;
 import com.bookstore.repository.SellerRequestRepository;
 import com.bookstore.repository.UserRepository;
+import com.bookstore.repository.WithdrawRequestRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +23,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDateTime;
 import java.util.*;
 
 @RestController
@@ -35,17 +38,20 @@ public class SellerController {
     private final BookRepository bookRepo;
     private final OrderRepository orderRepo;
     private final CategoryRepository catRepo;
+    private final WithdrawRequestRepository withdrawRepo;
 
     public SellerController(SellerRequestRepository requestRepo,
                             UserRepository userRepo,
                             BookRepository bookRepo,
                             OrderRepository orderRepo,
-                            CategoryRepository catRepo) {
+                            CategoryRepository catRepo,
+                            WithdrawRequestRepository withdrawRepo) {
         this.requestRepo = requestRepo;
         this.userRepo = userRepo;
         this.bookRepo = bookRepo;
         this.orderRepo = orderRepo;
         this.catRepo = catRepo;
+        this.withdrawRepo = withdrawRepo;
     }
 
     private User getCurrentUser(Authentication auth) {
@@ -60,6 +66,13 @@ public class SellerController {
         String username = auth.getName();
         return userRepo.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy người dùng: " + username));
+    }
+
+    private String trimValue(Map<String, String> body, String key) {
+        if (body == null || body.get(key) == null) {
+            return "";
+        }
+        return body.get(key).trim();
     }
 
     private Map<String, Object> toRequestMap(SellerRequest r) {
@@ -258,6 +271,7 @@ public class SellerController {
                 item.put("author", b.getAuthor());
                 item.put("price", b.getPrice());
                 item.put("stock", b.getStock());
+                item.put("active", Boolean.TRUE.equals(b.getActive()));
                 item.put("description", b.getDescription());
                 item.put("categoryId", b.getCategory() != null ? b.getCategory().getId() : null);
                 item.put("category", b.getCategory() != null ? b.getCategory().getName() : "Khác");
@@ -436,5 +450,100 @@ public class SellerController {
         order.setOrderStatus(newStatus);
         orderRepo.save(order);
         return ResponseEntity.ok(Map.of("message", "Đã cập nhật trạng thái đơn hàng thành: " + newStatus));
+    }
+
+    // Người bán hủy đăng ký bán (đóng gian hàng): ẩn mềm sách, thu hồi ROLE_SELLER -> ROLE_USER, tạo lệnh hoàn cọc
+    @PostMapping("/api/seller/cancel-registration")
+    @Transactional
+    public ResponseEntity<?> cancelRegistration(@RequestBody(required = false) Map<String, String> body,
+                                                Authentication auth) {
+        User user = getCurrentUser(auth);
+        String role = user.getRole() != null ? user.getRole().trim() : "";
+
+        // Bảo vệ gian hàng chính thức của Admin
+        if ("ROLE_ADMIN".equalsIgnoreCase(role)
+                || "ADMIN".equalsIgnoreCase(role)
+                || "admin".equalsIgnoreCase(user.getUsername())) {
+            return ResponseEntity.status(403).body(Map.of("message", "Tài khoản quản trị không thể hủy gian hàng!"));
+        }
+
+        boolean isSeller = "ROLE_SELLER".equalsIgnoreCase(role) || "SELLER".equalsIgnoreCase(role);
+        if (!isSeller) {
+            return ResponseEntity.status(403).body(Map.of("message", "Tài khoản hiện không có quyền Người bán!"));
+        }
+
+        String confirmText = trimValue(body, "confirmText");
+        if (!"HUY BAN".equalsIgnoreCase(confirmText)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Vui lòng gõ đúng 'HUY BAN' để xác nhận đóng gian hàng!"));
+        }
+
+        String bankInfo = trimValue(body, "bankInfo");
+        if (bankInfo.isEmpty()) {
+            String bankName = trimValue(body, "bankName");
+            String accountNumber = trimValue(body, "accountNumber");
+            String accountName = trimValue(body, "accountName");
+            if (bankName.isEmpty() || accountNumber.isEmpty() || accountName.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("message", "Vui lòng nhập đầy đủ tên ngân hàng, số tài khoản và tên chủ tài khoản nhận tiền cọc!"));
+            }
+            bankInfo = bankName + " - " + accountNumber + " - " + accountName;
+        }
+
+        // 1. Chặn nếu còn đơn hàng chưa hoàn tất / chưa hủy
+        if (orderRepo.hasUnfinishedOrders(user.getId())) {
+            return ResponseEntity.status(409).body(Map.of("message", "Không thể hủy: bạn vẫn còn đơn hàng chưa hoàn tất hoặc chưa hủy!"));
+        }
+
+        // 2. Chặn nếu còn yêu cầu rút tiền / hoàn cọc đang chờ Admin duyệt
+        if (withdrawRepo.existsBySellerIdAndStatus(user.getId(), "PENDING")) {
+            return ResponseEntity.status(409).body(Map.of("message", "Không thể hủy: bạn đang có yêu cầu rút tiền hoặc hoàn cọc chờ Admin duyệt!"));
+        }
+
+        // 3. Chặn nếu ví doanh thu chưa rút hết
+        BigDecimal wallet = user.getWalletBalance() != null ? user.getWalletBalance() : BigDecimal.ZERO;
+        if (wallet.compareTo(BigDecimal.ZERO) > 0) {
+            return ResponseEntity.status(409).body(Map.of(
+                    "message", "Vui lòng rút hết số dư ví doanh thu (" + String.format("%,.0f", wallet.doubleValue()) + " đ) trước khi hủy đăng ký bán!"
+            ));
+        }
+
+        // 4. Tạo yêu cầu hoàn tiền cọc theo đúng depositAmount đang lưu (nếu > 0) và đưa depositAmount về 0
+        BigDecimal refundDeposit = user.getDepositAmount() != null ? user.getDepositAmount() : BigDecimal.ZERO;
+        if (refundDeposit.compareTo(BigDecimal.ZERO) > 0) {
+            WithdrawRequest refund = new WithdrawRequest();
+            refund.setSeller(user);
+            refund.setAmount(refundDeposit.doubleValue());
+            refund.setBankInfo(bankInfo);
+            refund.setStatus("PENDING");
+            refund.setRequestType("DEPOSIT_REFUND");
+            refund.setNote("Hoàn tiền cọc đóng gian hàng (hủy đăng ký bán)");
+            refund.setCreatedAt(LocalDateTime.now());
+            withdrawRepo.save(refund);
+
+            user.setDepositAmount(BigDecimal.ZERO);
+        }
+
+        // 5. Thu hồi quyền bán về ROLE_USER (giữ nguyên shopName để đơn hàng cũ hiển thị bình thường)
+        user.setRole("ROLE_USER");
+        userRepo.save(user);
+
+        // 6. Đánh dấu đơn đăng ký bán APPROVED gần nhất sang CANCELLED
+        for (SellerRequest sr : requestRepo.findByUserIdOrderByCreatedAtDesc(user.getId())) {
+            if ("APPROVED".equalsIgnoreCase(sr.getStatus())) {
+                sr.setStatus("CANCELLED");
+                sr.setAdminNote("Người bán đã chủ động hủy đăng ký bán / đóng gian hàng");
+                requestRepo.save(sr);
+                break;
+            }
+        }
+
+        // 7. Ẩn mềm toàn bộ sách của seller (đặt cuối vì clearAutomatically = true)
+        int hiddenCount = bookRepo.hideAllBySellerId(user.getId());
+
+        String message = refundDeposit.compareTo(BigDecimal.ZERO) > 0
+                ? "Hủy đăng ký bán thành công. Đã ẩn " + hiddenCount + " đầu sách và gửi yêu cầu hoàn cọc "
+                    + String.format("%,.0f", refundDeposit.doubleValue()) + " đ chờ Admin duyệt."
+                : "Hủy đăng ký bán thành công. Đã ẩn " + hiddenCount + " đầu sách. Tài khoản hiện không còn tiền cọc chờ hoàn.";
+
+        return ResponseEntity.ok(Map.of("message", message));
     }
 }

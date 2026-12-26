@@ -24,6 +24,12 @@ public class WithdrawRequest {
     @Column(nullable = false)
     private String status = "PENDING"; // PENDING, APPROVED, REJECTED
 
+    @Column(name = "request_type", nullable = false, length = 30)
+    private String requestType = "REVENUE_WITHDRAW"; // REVENUE_WITHDRAW, DEPOSIT_REFUND
+
+    @Column(name = "note", length = 500)
+    private String note;
+
     private String adminNote;
 
     private LocalDateTime createdAt = LocalDateTime.now();
@@ -68,6 +74,22 @@ public class WithdrawRequest {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getRequestType() {
+        return requestType;
+    }
+
+    public void setRequestType(String requestType) {
+        this.requestType = requestType;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
+    public void setNote(String note) {
+        this.note = note;
     }
 
     public String getAdminNote() {

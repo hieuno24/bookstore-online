@@ -4,12 +4,19 @@ import { UserCheck, Check, X, ExternalLink, Coins, ShieldCheck, Store, Wallet } 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '');
 
 function getAuthHeaders(isJson = true) {
-  const token =
-    localStorage.getItem('token') ||
-    localStorage.getItem('accessToken') ||
-    JSON.parse(localStorage.getItem('user') || '{}')?.accessToken ||
-    '';
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  let token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
+  if (!token || token === 'undefined' || token === 'null') {
+    try {
+      const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
+      token = savedUser?.token || savedUser?.accessToken || savedUser?.jwt || '';
+    } catch {
+      token = '';
+    }
+  }
+  const headers =
+    token && token !== 'undefined' && token !== 'null'
+      ? { Authorization: `Bearer ${token}` }
+      : {};
   if (isJson) headers['Content-Type'] = 'application/json';
   return headers;
 }
@@ -20,9 +27,23 @@ function resolveImgUrl(url) {
   return url.startsWith('/uploads/') ? `${API_BASE}${url}` : `${API_BASE}/uploads/${url}`;
 }
 
+async function parseJsonSafe(res) {
+  const rawText = await res.text();
+  try {
+    return rawText ? JSON.parse(rawText) : {};
+  } catch {
+    return {};
+  }
+}
+
+function isDepositRefundReq(w) {
+  return String(w?.requestType || '').toUpperCase() === 'DEPOSIT_REFUND';
+}
+
 export default function AdminSellerRequestsPage() {
   const [requests, setRequests] = useState([]);
   const [withdraws, setWithdraws] = useState([]);
+  const [withdrawFilter, setWithdrawFilter] = useState('ALL'); // ALL | REVENUE_WITHDRAW | DEPOSIT_REFUND
   const [stats, setStats] = useState({
     totalMarketplaceSales: 0,
     totalAdminCommission10: 0,
@@ -53,6 +74,8 @@ export default function AdminSellerRequestsPage() {
     loadData();
   }, []);
 
+  const formatVnd = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+
   const handleApprove = async (id) => {
     if (!window.confirm('Xác nhận đã nhận đủ 2.000.000đ tiền cọc và cấp quyền Người bán?')) return;
     try {
@@ -60,7 +83,7 @@ export default function AdminSellerRequestsPage() {
         method: 'PUT',
         headers: getAuthHeaders(false),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.message || 'Lỗi duyệt yêu cầu');
       alert(data.message);
       loadData();
@@ -81,7 +104,7 @@ export default function AdminSellerRequestsPage() {
         headers: getAuthHeaders(true),
         body: JSON.stringify({ adminNote: reason }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.message || 'Lỗi từ chối');
       alert(data.message);
       loadData();
@@ -90,20 +113,25 @@ export default function AdminSellerRequestsPage() {
     }
   };
 
-  const handleApproveWithdraw = async (id) => {
+  const handleApproveWithdraw = async (w) => {
+    const isDepositRefund = isDepositRefundReq(w);
     const note = window.prompt(
-      'Nhập ghi chú / mã giao dịch chuyển khoản cho Shop:',
-      'Đã chuyển khoản thanh toán doanh thu (90%)'
+      isDepositRefund
+        ? `Nhập ghi chú / mã giao dịch hoàn tiền cọc (${formatVnd(w.amount)}) cho gian hàng đã đóng:`
+        : `Nhập ghi chú / mã giao dịch chuyển khoản (${formatVnd(w.amount)}) cho Shop:`,
+      isDepositRefund
+        ? `Đã chuyển khoản hoàn tiền cọc đóng gian hàng (${formatVnd(w.amount)})`
+        : 'Đã chuyển khoản thanh toán doanh thu (90%)'
     );
     if (note === null) return;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/withdraws/${id}/approve`, {
+      const res = await fetch(`${API_BASE}/api/admin/withdraws/${w.id}/approve`, {
         method: 'PUT',
         headers: getAuthHeaders(true),
         body: JSON.stringify({ adminNote: note }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Lỗi duyệt rút tiền');
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.message || 'Lỗi duyệt yêu cầu');
       alert(data.message);
       loadData();
     } catch (err) {
@@ -111,20 +139,25 @@ export default function AdminSellerRequestsPage() {
     }
   };
 
-  const handleRejectWithdraw = async (id) => {
+  const handleRejectWithdraw = async (w) => {
+    const isDepositRefund = isDepositRefundReq(w);
     const reason = window.prompt(
-      'Nhập lý do từ chối (tiền sẽ tự động hoàn lại vào ví Shop):',
-      'Sai số tài khoản ngân hàng nhận tiền'
+      isDepositRefund
+        ? 'Nhập lý do từ chối hoàn cọc (số tiền sẽ trả về mục tiền cọc của tài khoản, KHÔNG cộng vào ví doanh thu):'
+        : 'Nhập lý do từ chối (tiền sẽ tự động hoàn lại vào ví Shop):',
+      isDepositRefund
+        ? 'Sai số tài khoản ngân hàng nhận tiền cọc'
+        : 'Sai số tài khoản ngân hàng nhận tiền'
     );
     if (reason === null) return;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/withdraws/${id}/reject`, {
+      const res = await fetch(`${API_BASE}/api/admin/withdraws/${w.id}/reject`, {
         method: 'PUT',
         headers: getAuthHeaders(true),
         body: JSON.stringify({ adminNote: reason }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Lỗi từ chối rút tiền');
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.message || 'Lỗi từ chối yêu cầu');
       alert(data.message);
       loadData();
     } catch (err) {
@@ -133,8 +166,20 @@ export default function AdminSellerRequestsPage() {
   };
 
   const approvedCount = requests.filter((r) => r.status === 'APPROVED').length;
-  const totalDepositHeld = approvedCount * 2000000;
-  const formatVnd = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+  const cancelledCount = requests.filter((r) => r.status === 'CANCELLED').length;
+
+  const pendingRefunds = withdraws.filter((w) => isDepositRefundReq(w) && w.status === 'PENDING');
+  const pendingRefundAmount = pendingRefunds.reduce((sum, w) => sum + Number(w.amount || 0), 0);
+  const totalDepositHeld = approvedCount * 2000000 + pendingRefundAmount;
+
+  const revenueWithdrawCount = withdraws.filter((w) => !isDepositRefundReq(w)).length;
+  const depositRefundCount = withdraws.filter((w) => isDepositRefundReq(w)).length;
+
+  const filteredWithdraws = withdraws.filter((w) => {
+    if (withdrawFilter === 'DEPOSIT_REFUND') return isDepositRefundReq(w);
+    if (withdrawFilter === 'REVENUE_WITHDRAW') return !isDepositRefundReq(w);
+    return true;
+  });
 
   return (
     <div style={{ maxWidth: 1180, margin: '24px auto', padding: '0 16px' }}>
@@ -186,7 +231,12 @@ export default function AdminSellerRequestsPage() {
             {formatVnd(totalDepositHeld)}
           </div>
           <div style={{ fontSize: 12, marginTop: 6, color: '#64748b' }}>
-            Từ {approvedCount} gian hàng đã ký quỹ 2.000.000đ/shop
+            Từ {approvedCount} shop đang hoạt động
+            {pendingRefunds.length > 0 && (
+              <>
+                {' '}• <b style={{ color: '#b45309' }}>{formatVnd(pendingRefundAmount)} chờ hoàn cọc</b> ({pendingRefunds.length} lệnh)
+              </>
+            )}
           </div>
         </div>
 
@@ -210,7 +260,7 @@ export default function AdminSellerRequestsPage() {
         </div>
       </div>
 
-      {/* BẢNG DUYỆT RÚT TIỀN CỦA NGƯỜI BÁN */}
+      {/* BẢNG DUYỆT RÚT TIỀN & HOÀN CỌC ĐÓNG GIAN HÀNG */}
       <div
         style={{
           background: 'var(--card-bg, #fff)',
@@ -222,17 +272,79 @@ export default function AdminSellerRequestsPage() {
           border: '1px solid #e0e7ff',
         }}
       >
-        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8, color: '#1e1b4b' }}>
-          <Wallet size={20} color="#4f46e5" /> Yêu cầu rút doanh thu của Người bán ({withdraws.length})
-        </h3>
-        {withdraws.length === 0 ? (
-          <p style={{ color: '#64748b', margin: 0 }}>Chưa có yêu cầu rút tiền nào từ các gian hàng.</p>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: '#1e1b4b' }}>
+              <Wallet size={20} color="#4f46e5" /> Yêu cầu rút doanh thu & hoàn cọc ({withdraws.length})
+            </h3>
+            {pendingRefunds.length > 0 && (
+              <span
+                style={{
+                  background: '#fef3c7',
+                  color: '#b45309',
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                {pendingRefunds.length} hoàn cọc chờ duyệt
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {[
+              { key: 'ALL', label: `Tất cả (${withdraws.length})` },
+              { key: 'REVENUE_WITHDRAW', label: `Rút doanh thu (${revenueWithdrawCount})` },
+              { key: 'DEPOSIT_REFUND', label: `Hoàn cọc (${depositRefundCount})` },
+            ].map((tab) => {
+              const active = withdrawFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setWithdrawFilter(tab.key)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 999,
+                    border: active ? '1px solid #4f46e5' : '1px solid #cbd5e1',
+                    background: active ? '#4f46e5' : '#ffffff',
+                    color: active ? '#ffffff' : '#475569',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {filteredWithdraws.length === 0 ? (
+          <p style={{ color: '#64748b', margin: 0 }}>
+            {withdraws.length === 0
+              ? 'Chưa có yêu cầu rút tiền hoặc hoàn cọc nào từ các gian hàng.'
+              : 'Không có yêu cầu nào thuộc bộ lọc này.'}
+          </p>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr style={{ borderBottom: '2px solid #e2e8f0', background: '#f8fafc' }}>
-                <th style={{ padding: 12 }}>Người bán</th>
-                <th style={{ padding: 12 }}>Số tiền rút</th>
+                <th style={{ padding: 12 }}>Người bán / Gian hàng</th>
+                <th style={{ padding: 12 }}>Loại yêu cầu</th>
+                <th style={{ padding: 12 }}>Số tiền</th>
                 <th style={{ padding: 12 }}>Tài khoản ngân hàng nhận</th>
                 <th style={{ padding: 12 }}>Thời gian gửi</th>
                 <th style={{ padding: 12 }}>Trạng thái</th>
@@ -240,76 +352,126 @@ export default function AdminSellerRequestsPage() {
               </tr>
             </thead>
             <tbody>
-              {withdraws.map((w) => (
-                <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: 12 }}>
-                    <strong>{w.seller?.username}</strong>
-                    <div style={{ fontSize: 12, color: '#64748b' }}>{w.seller?.email}</div>
-                  </td>
-                  <td style={{ padding: 12, fontWeight: 700, color: '#4f46e5' }}>
-                    {formatVnd(w.amount)}
-                  </td>
-                  <td style={{ padding: 12, fontSize: 13 }}>{w.bankInfo}</td>
-                  <td style={{ padding: 12, fontSize: 13, color: '#64748b' }}>
-                    {w.createdAt ? String(w.createdAt).replace('T', ' ').substring(0, 16) : ''}
-                  </td>
-                  <td style={{ padding: 12 }}>
-                    {w.status === 'PENDING' && (
-                      <span style={{ color: '#d97706', fontWeight: 600 }}>Chờ chuyển khoản</span>
-                    )}
-                    {w.status === 'APPROVED' && (
-                      <span style={{ color: '#059669', fontWeight: 600 }}>Đã thanh toán</span>
-                    )}
-                    {w.status === 'REJECTED' && (
-                      <span style={{ color: '#dc2626', fontWeight: 600 }}>Từ chối (Đã hoàn ví)</span>
-                    )}
-                  </td>
-                  <td style={{ padding: 12 }}>
-                    {w.status === 'PENDING' ? (
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button
-                          type="button"
-                          onClick={() => handleApproveWithdraw(w.id)}
-                          style={{
-                            background: '#10b981',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '6px 12px',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          <Check size={15} /> Đã chuyển tiền
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRejectWithdraw(w.id)}
-                          style={{
-                            background: '#ef4444',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '6px 12px',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          <X size={15} /> Từ chối
-                        </button>
-                      </div>
-                    ) : (
-                      <span style={{ fontSize: 12, color: '#64748b' }}>{w.adminNote || 'Đã xử lý'}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {filteredWithdraws.map((w) => {
+                const isDepositRefund = isDepositRefundReq(w);
+                return (
+                  <tr
+                    key={w.id}
+                    style={{
+                      borderBottom: '1px solid #f1f5f9',
+                      background: isDepositRefund && w.status === 'PENDING' ? '#fffbeb' : 'transparent',
+                    }}
+                  >
+                    <td style={{ padding: 12 }}>
+                      <strong>{w.seller?.username}</strong>
+                      {w.seller?.shopName && (
+                        <div style={{ fontSize: 12, color: '#475569', fontWeight: 500 }}>
+                          Shop: {w.seller.shopName}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 12, color: '#64748b' }}>{w.seller?.email}</div>
+                    </td>
+                    <td style={{ padding: 12 }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          background: isDepositRefund ? '#fef3c7' : '#eef2ff',
+                          color: isDepositRefund ? '#b45309' : '#4338ca',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isDepositRefund ? 'Hoàn cọc đóng shop' : 'Rút doanh thu'}
+                      </span>
+                      {w.note && (
+                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 4, maxWidth: 190 }}>
+                          {w.note}
+                        </div>
+                      )}
+                    </td>
+                    <td
+                      style={{
+                        padding: 12,
+                        fontWeight: 700,
+                        color: isDepositRefund ? '#b45309' : '#4f46e5',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {formatVnd(w.amount)}
+                    </td>
+                    <td style={{ padding: 12, fontSize: 13 }}>{w.bankInfo}</td>
+                    <td style={{ padding: 12, fontSize: 13, color: '#64748b', whiteSpace: 'nowrap' }}>
+                      {w.createdAt ? String(w.createdAt).replace('T', ' ').substring(0, 16) : ''}
+                    </td>
+                    <td style={{ padding: 12, fontSize: 13 }}>
+                      {w.status === 'PENDING' && (
+                        <span style={{ color: '#d97706', fontWeight: 600 }}>
+                          {isDepositRefund ? 'Chờ hoàn cọc' : 'Chờ chuyển khoản'}
+                        </span>
+                      )}
+                      {w.status === 'APPROVED' && (
+                        <span style={{ color: '#059669', fontWeight: 600 }}>
+                          {isDepositRefund ? 'Đã hoàn tiền cọc' : 'Đã thanh toán'}
+                        </span>
+                      )}
+                      {w.status === 'REJECTED' && (
+                        <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                          {isDepositRefund ? 'Từ chối (Đã trả mục cọc)' : 'Từ chối (Đã hoàn ví)'}
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: 12 }}>
+                      {w.status === 'PENDING' ? (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleApproveWithdraw(w)}
+                            style={{
+                              background: '#10b981',
+                              color: '#fff',
+                              border: 'none',
+                              padding: '6px 12px',
+                              borderRadius: 6,
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <Check size={15} /> {isDepositRefund ? 'Đã hoàn cọc' : 'Đã chuyển tiền'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectWithdraw(w)}
+                            style={{
+                              background: '#ef4444',
+                              color: '#fff',
+                              border: 'none',
+                              padding: '6px 12px',
+                              borderRadius: 6,
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <X size={15} /> Từ chối
+                          </button>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: 12, color: '#64748b' }}>{w.adminNote || 'Đã xử lý'}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -325,7 +487,24 @@ export default function AdminSellerRequestsPage() {
           overflowX: 'auto',
         }}
       >
-        <h3 style={{ marginTop: 0 }}>Danh sách hồ sơ đăng ký mở gian hàng</h3>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0 }}>Danh sách hồ sơ đăng ký mở gian hàng</h3>
+          {cancelledCount > 0 && (
+            <span style={{ fontSize: 12.5, color: '#64748b', fontWeight: 600 }}>
+              {cancelledCount} gian hàng đã chủ động đóng
+            </span>
+          )}
+        </div>
+
         {loading ? (
           <p>Đang tải danh sách yêu cầu...</p>
         ) : requests.length === 0 ? (
@@ -383,6 +562,22 @@ export default function AdminSellerRequestsPage() {
                     {r.status === 'REJECTED' && (
                       <span style={{ color: '#dc2626', fontWeight: 600 }}>Từ chối</span>
                     )}
+                    {r.status === 'CANCELLED' && (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          background: '#f1f5f9',
+                          color: '#475569',
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          fontWeight: 600,
+                          fontSize: 12.5,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Đã hủy gian hàng
+                      </span>
+                    )}
                   </td>
                   <td style={{ padding: 12 }}>
                     {r.status === 'PENDING' ? (
@@ -425,7 +620,9 @@ export default function AdminSellerRequestsPage() {
                         </button>
                       </div>
                     ) : (
-                      <span style={{ fontSize: 12, color: '#94a3b8' }}>Đã xử lý</span>
+                      <span style={{ fontSize: 12, color: '#64748b' }}>
+                        {r.adminNote || 'Đã xử lý'}
+                      </span>
                     )}
                   </td>
                 </tr>

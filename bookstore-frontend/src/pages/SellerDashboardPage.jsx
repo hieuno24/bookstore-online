@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   Store,
   Wallet,
@@ -21,17 +23,26 @@ import {
   Search,
   ChevronLeft,
   ChevronRight,
+  AlertTriangle,
 } from 'lucide-react';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '');const BOOKS_PER_PAGE = 20;
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '');
+const BOOKS_PER_PAGE = 20;
 
 function getAuthHeaders(isJson = true) {
-  const token =
-    localStorage.getItem('token') ||
-    localStorage.getItem('accessToken') ||
-    JSON.parse(localStorage.getItem('user') || '{}')?.accessToken ||
-    '';
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  let token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
+  if (!token || token === 'undefined' || token === 'null') {
+    try {
+      const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
+      token = savedUser?.token || savedUser?.accessToken || savedUser?.jwt || '';
+    } catch {
+      token = '';
+    }
+  }
+  const headers =
+    token && token !== 'undefined' && token !== 'null'
+      ? { Authorization: `Bearer ${token}` }
+      : {};
   if (isJson) headers['Content-Type'] = 'application/json';
   return headers;
 }
@@ -52,6 +63,9 @@ const ORDER_STATUS_OPTIONS = [
 ];
 
 export default function SellerDashboardPage() {
+  const { isAdmin, logout } = useAuth();
+  const navigate = useNavigate();
+
   const [dashboard, setDashboard] = useState({
     isAdmin: false,
     shopName: '',
@@ -69,6 +83,15 @@ export default function SellerDashboardPage() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawBankInfo, setWithdrawBankInfo] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
+
+  // Modal hủy đăng ký bán (đóng gian hàng)
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelBankName, setCancelBankName] = useState('');
+  const [cancelAccountNumber, setCancelAccountNumber] = useState('');
+  const [cancelAccountName, setCancelAccountName] = useState('');
+  const [cancelConfirmText, setCancelConfirmText] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
 
   // Form thêm sách mới & thêm thể loại mới
   const [title, setTitle] = useState('');
@@ -134,6 +157,25 @@ export default function SellerDashboardPage() {
     const timer = setInterval(loadData, 10000);
     return () => clearInterval(timer);
   }, []);
+
+  // Kiểm tra nhanh điều kiện đóng gian hàng phía giao diện (Backend vẫn kiểm tra lại lần cuối)
+  const cancelCheck = useMemo(() => {
+    const unfinishedOrdersCount = (dashboard.orders || []).filter((o) => {
+      const st = String(o.orderStatus || '').toUpperCase();
+      return st !== 'COMPLETED' && st !== 'CANCELLED';
+    }).length;
+    const pendingWithdrawsCount = (withdraws || []).filter((w) => w.status === 'PENDING').length;
+    const walletBalanceNum = Number(dashboard.walletBalance || 0);
+    const depositAmountNum = Number(dashboard.depositAmount || 0);
+
+    return {
+      unfinishedOrdersCount,
+      pendingWithdrawsCount,
+      walletBalanceNum,
+      depositAmountNum,
+      hasSmallLeftoverWallet: walletBalanceNum > 0 && walletBalanceNum < 50000,
+    };
+  }, [dashboard.orders, dashboard.walletBalance, dashboard.depositAmount, withdraws]);
 
   // Lọc & phân trang danh sách sách của gian hàng (20 cuốn/trang)
   const { filteredBooks, totalBookPages, safeBooksPage, paginatedBooks } = useMemo(() => {
@@ -290,6 +332,63 @@ export default function SellerDashboardPage() {
       alert(err.message);
     } finally {
       setWithdrawing(false);
+    }
+  };
+
+  const handleCancelRegistration = async (e) => {
+    e.preventDefault();
+    setCancelError('');
+
+    const bankName = cancelBankName.trim();
+    const accountNumber = cancelAccountNumber.trim();
+    const accountName = cancelAccountName.trim();
+    const confirmText = cancelConfirmText.trim();
+
+    if (!bankName || !accountNumber || !accountName) {
+      setCancelError('Vui lòng nhập đầy đủ tên ngân hàng, số tài khoản và tên chủ tài khoản nhận tiền cọc!');
+      return;
+    }
+    if (confirmText.toUpperCase() !== 'HUY BAN') {
+      setCancelError('Vui lòng gõ chính xác "HUY BAN" để xác nhận đóng gian hàng!');
+      return;
+    }
+
+    setCancelling(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/seller/cancel-registration`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          bankName,
+          accountNumber,
+          accountName,
+          confirmText,
+        }),
+      });
+
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
+      if (!res.ok) {
+        throw new Error(data.message || `Không thể hủy đăng ký bán (Mã lỗi ${res.status})`);
+      }
+
+      alert(
+        (data.message || 'Đã hủy đăng ký bán thành công.') +
+          '\n\nHệ thống sẽ đăng xuất để cập nhật lại quyền tài khoản. Vui lòng đăng nhập lại để theo dõi trạng thái hoàn tiền cọc.'
+      );
+      setShowCancelModal(false);
+      logout();
+      navigate('/login');
+    } catch (err) {
+      setCancelError(err.message || 'Lỗi kết nối máy chủ. Vui lòng thử lại.');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -641,7 +740,7 @@ export default function SellerDashboardPage() {
   };
 
   const formatVnd = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
-  const isAdminShop = Boolean(dashboard.isAdmin);
+  const isAdminShop = Boolean(dashboard.isAdmin || isAdmin);
 
   return (
     <div style={{ maxWidth: 1180, margin: '24px auto', padding: '0 16px' }}>
@@ -916,7 +1015,7 @@ export default function SellerDashboardPage() {
         </div>
       </div>
 
-      {/* LỊCH SỬ YÊU CẦU RÚT TIỀN */}
+      {/* LỊCH SỬ YÊU CẦU RÚT TIỀN & HOÀN CỌC */}
       {!isAdminShop && withdraws.length > 0 && (
         <div
           style={{
@@ -929,49 +1028,76 @@ export default function SellerDashboardPage() {
           }}
         >
           <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Wallet size={20} color="#4f46e5" /> Lịch sử rút tiền về ngân hàng ({withdraws.length})
+            <Wallet size={20} color="#4f46e5" /> Lịch sử rút tiền & hoàn cọc ({withdraws.length})
           </h3>
           <div style={{ overflowX: 'auto', maxHeight: 300, overflowY: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13.5 }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid #e2e8f0', background: '#f8fafc', position: 'sticky', top: 0 }}>
                   <th style={{ padding: 10 }}>Ngày yêu cầu</th>
-                  <th style={{ padding: 10 }}>Số tiền rút</th>
+                  <th style={{ padding: 10 }}>Loại</th>
+                  <th style={{ padding: 10 }}>Số tiền</th>
                   <th style={{ padding: 10 }}>Tài khoản nhận</th>
                   <th style={{ padding: 10 }}>Trạng thái</th>
                   <th style={{ padding: 10 }}>Ghi chú từ Admin</th>
                 </tr>
               </thead>
               <tbody>
-                {withdraws.map((w) => (
-                  <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: 10 }}>
-                      {w.createdAt ? String(w.createdAt).replace('T', ' ').substring(0, 16) : ''}
-                    </td>
-                    <td style={{ padding: 10, fontWeight: 700, color: '#4f46e5' }}>
-                      {formatVnd(w.amount)}
-                    </td>
-                    <td style={{ padding: 10 }}>{w.bankInfo}</td>
-                    <td style={{ padding: 10 }}>
-                      {w.status === 'PENDING' && (
-                        <span style={{ color: '#b45309', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <Clock size={14} /> Chờ Admin chuyển khoản
+                {withdraws.map((w) => {
+                  const isDepositRefund = String(w.requestType || '').toUpperCase() === 'DEPOSIT_REFUND';
+                  return (
+                    <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: 10 }}>
+                        {w.createdAt ? String(w.createdAt).replace('T', ' ').substring(0, 16) : ''}
+                      </td>
+                      <td style={{ padding: 10 }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            background: isDepositRefund ? '#fef3c7' : '#eef2ff',
+                            color: isDepositRefund ? '#b45309' : '#4338ca',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {isDepositRefund ? 'Hoàn cọc đóng shop' : 'Rút doanh thu'}
                         </span>
-                      )}
-                      {w.status === 'APPROVED' && (
-                        <span style={{ color: '#059669', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <CheckCircle2 size={14} /> Đã chuyển khoản
-                        </span>
-                      )}
-                      {w.status === 'REJECTED' && (
-                        <span style={{ color: '#dc2626', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <XCircle size={14} /> Từ chối (Đã hoàn ví)
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ padding: 10, color: '#64748b' }}>{w.adminNote || '—'}</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td style={{ padding: 10, fontWeight: 700, color: isDepositRefund ? '#b45309' : '#4f46e5' }}>
+                        {formatVnd(w.amount)}
+                      </td>
+                      <td style={{ padding: 10 }}>{w.bankInfo}</td>
+                      <td style={{ padding: 10 }}>
+                        {w.status === 'PENDING' && (
+                          <span style={{ color: '#b45309', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <Clock size={14} /> Chờ Admin chuyển khoản
+                          </span>
+                        )}
+                        {w.status === 'APPROVED' && (
+                          <span style={{ color: '#059669', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <CheckCircle2 size={14} />{' '}
+                            {isDepositRefund ? 'Đã hoàn tiền cọc' : 'Đã chuyển khoản'}
+                          </span>
+                        )}
+                        {w.status === 'REJECTED' && (
+                          <span style={{ color: '#dc2626', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <XCircle size={14} />{' '}
+                            {isDepositRefund ? 'Từ chối (Đã trả về mục tiền cọc)' : 'Từ chối (Đã hoàn ví)'}
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ padding: 10, color: '#64748b' }}>
+                        <div>{w.adminNote || w.note || '—'}</div>
+                        {w.adminNote && w.note && (
+                          <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>{w.note}</div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1440,7 +1566,23 @@ export default function SellerDashboardPage() {
                             </div>
                           ) : (
                             <>
-                              <strong>{b.title}</strong>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong>{b.title}</strong>
+                                {b.active === false && (
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      background: '#fee2e2',
+                                      color: '#b91c1c',
+                                      padding: '2px 7px',
+                                      borderRadius: 999,
+                                    }}
+                                  >
+                                    Đã ẩn
+                                  </span>
+                                )}
+                              </div>
                               <div style={{ fontSize: 12, color: '#64748b' }}>{b.author}</div>
                             </>
                           )}
@@ -1688,6 +1830,90 @@ export default function SellerDashboardPage() {
         )}
       </div>
 
+      {/* VÙNG NGUY HIỂM: HỦY ĐĂNG KÝ BÁN / ĐÓNG GIAN HÀNG */}
+      {!isAdminShop && (
+        <div
+          style={{
+            marginTop: 24,
+            background: '#fef2f2',
+            border: '1px solid #fca5a5',
+            borderRadius: 16,
+            padding: 22,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c', marginBottom: 8 }}>
+            <AlertTriangle size={22} />
+            <h3 style={{ margin: 0, fontSize: 17 }}>Hủy đăng ký bán (Đóng gian hàng)</h3>
+          </div>
+
+          <p style={{ margin: '0 0 12px', fontSize: 13.5, color: '#7f1d1d', lineHeight: 1.55 }}>
+            Khi xác nhận đóng gian hàng, toàn bộ sách của bạn sẽ được <strong>ẩn khỏi cửa hàng</strong>{' '}
+            (lịch sử đơn hàng cũ vẫn được giữ nguyên), quyền <strong>Người bán</strong> sẽ chuyển về{' '}
+            <strong>Khách hàng</strong>, và hệ thống tự tạo lệnh hoàn tiền cọc{' '}
+            <strong>{formatVnd(cancelCheck.depositAmountNum)}</strong> chờ Admin duyệt chuyển khoản.
+          </p>
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              background: '#ffffff',
+              border: '1px solid #fecaca',
+              borderRadius: 10,
+              padding: '12px 14px',
+              marginBottom: 14,
+              fontSize: 13,
+            }}
+          >
+            <div style={{ color: cancelCheck.unfinishedOrdersCount === 0 ? '#059669' : '#b91c1c', fontWeight: 600 }}>
+              {cancelCheck.unfinishedOrdersCount === 0
+                ? '✓ Không còn đơn hàng chưa hoàn tất'
+                : `✗ Còn ${cancelCheck.unfinishedOrdersCount} đơn hàng chưa hoàn tất hoặc chưa hủy`}
+            </div>
+            <div style={{ color: cancelCheck.pendingWithdrawsCount === 0 ? '#059669' : '#b91c1c', fontWeight: 600 }}>
+              {cancelCheck.pendingWithdrawsCount === 0
+                ? '✓ Không còn yêu cầu rút tiền / hoàn cọc chờ duyệt'
+                : `✗ Còn ${cancelCheck.pendingWithdrawsCount} yêu cầu đang chờ Admin duyệt`}
+            </div>
+            <div style={{ color: cancelCheck.walletBalanceNum <= 0 ? '#059669' : '#b91c1c', fontWeight: 600 }}>
+              {cancelCheck.walletBalanceNum <= 0
+                ? '✓ Ví doanh thu đã rút hết (0 đ)'
+                : `✗ Ví doanh thu còn ${formatVnd(cancelCheck.walletBalanceNum)} chưa rút`}
+            </div>
+            {cancelCheck.hasSmallLeftoverWallet && (
+              <div style={{ fontSize: 12, color: '#92400e', marginTop: 2 }}>
+                Lưu ý: mức rút tối thiểu hiện là 50.000 đ nên số dư lẻ dưới 50.000 đ cần liên hệ Admin đối soát trước khi đóng gian hàng.
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCancelError('');
+              setCancelConfirmText('');
+              setShowCancelModal(true);
+            }}
+            style={{
+              background: '#dc2626',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 10,
+              padding: '10px 18px',
+              fontWeight: 700,
+              fontSize: 14,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <AlertTriangle size={16} /> Hủy đăng ký bán
+          </button>
+        </div>
+      )}
+
       {/* HỘP THOẠI TẠO LỆNH RÚT TIỀN */}
       {showWithdrawModal && (
         <div
@@ -1797,6 +2023,175 @@ export default function SellerDashboardPage() {
                   }}
                 >
                   {withdrawing ? 'Đang gửi lệnh...' : 'Xác nhận rút tiền'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* HỘP THOẠI XÁC NHẬN HỦY ĐĂNG KÝ BÁN */}
+      {showCancelModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--card-bg, #ffffff)',
+              borderRadius: 16,
+              maxWidth: 480,
+              width: '100%',
+              padding: 24,
+              boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c' }}>
+                <AlertTriangle size={22} /> Xác nhận đóng gian hàng
+              </h3>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setShowCancelModal(false)}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                padding: '10px 14px',
+                borderRadius: 10,
+                marginBottom: 14,
+                fontSize: 13.5,
+                color: '#7f1d1d',
+              }}
+            >
+              {cancelCheck.depositAmountNum > 0 ? (
+                <>
+                  Nhập tài khoản ngân hàng để Admin chuyển khoản hoàn tiền cọc{' '}
+                  <strong>{formatVnd(cancelCheck.depositAmountNum)}</strong>:
+                </>
+              ) : (
+                <>Tài khoản hiện ghi nhận tiền cọc 0 đ. Vẫn nhập thông tin liên hệ ngân hàng để lưu hồ sơ đóng gian hàng:</>
+              )}
+            </div>
+
+            <form onSubmit={handleCancelRegistration} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: 5, fontSize: 13 }}>
+                  Tên ngân hàng *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="VD: MB Bank, Vietcombank, BIDV..."
+                  value={cancelBankName}
+                  onChange={(e) => setCancelBankName(e.target.value)}
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: 5, fontSize: 13 }}>
+                  Số tài khoản nhận tiền cọc *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Nhập số tài khoản ngân hàng"
+                  value={cancelAccountNumber}
+                  onChange={(e) => setCancelAccountNumber(e.target.value)}
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: 5, fontSize: 13 }}>
+                  Tên chủ tài khoản *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="VD: NGUYEN TRUNG HIEU"
+                  value={cancelAccountName}
+                  onChange={(e) => setCancelAccountName(e.target.value)}
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: 600, marginBottom: 5, fontSize: 13 }}>
+                  Gõ chính xác <strong>HUY BAN</strong> để xác nhận *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="HUY BAN"
+                  value={cancelConfirmText}
+                  onChange={(e) => setCancelConfirmText(e.target.value)}
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1' }}
+                />
+              </div>
+
+              {cancelError && (
+                <div
+                  style={{
+                    background: '#fee2e2',
+                    color: '#b91c1c',
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 500,
+                  }}
+                >
+                  {cancelError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button
+                  type="button"
+                  disabled={cancelling}
+                  onClick={() => setShowCancelModal(false)}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Quay lại
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancelling}
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#dc2626',
+                    color: '#fff',
+                    fontWeight: 700,
+                    cursor: cancelling ? 'not-allowed' : 'pointer',
+                    opacity: cancelling ? 0.7 : 1,
+                  }}
+                >
+                  {cancelling ? 'Đang xử lý...' : 'Xác nhận hủy bán'}
                 </button>
               </div>
             </form>

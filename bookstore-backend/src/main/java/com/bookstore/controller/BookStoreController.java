@@ -69,17 +69,27 @@ public class BookStoreController {
     public List<Book> getBooks(@RequestParam(required = false) Long categoryId,
                                @RequestParam(required = false) String keyword) {
         if (keyword != null && !keyword.isBlank()) {
-            return bookRepo.findByTitleContainingIgnoreCaseOrAuthorContainingIgnoreCase(keyword, keyword);
+            return bookRepo.searchActiveBooks(keyword.trim());
         }
         if (categoryId != null) {
-            return bookRepo.findByCategoryId(categoryId);
+            return bookRepo.findByCategoryIdAndActiveTrue(categoryId);
         }
-        return bookRepo.findAll();
+        return bookRepo.findByActiveTrue();
     }
 
     @GetMapping("/books/{id}")
-    public Book getBookDetail(@PathVariable Long id) {
-        return bookRepo.findById(id).orElseThrow();
+    public ResponseEntity<?> getBookDetail(@PathVariable Long id,
+                                           @AuthenticationPrincipal User user) {
+        Book book = bookRepo.findById(id).orElse(null);
+        if (book == null) {
+            return ResponseEntity.status(404).body(Map.of("message", "Không tìm thấy sách!"));
+        }
+        boolean isAdmin = user != null && ("ROLE_ADMIN".equalsIgnoreCase(user.getRole())
+                || "ADMIN".equalsIgnoreCase(user.getRole()));
+        if (!Boolean.TRUE.equals(book.getActive()) && !isAdmin) {
+            return ResponseEntity.status(404).body(Map.of("message", "Sách này hiện đã ngừng kinh doanh!"));
+        }
+        return ResponseEntity.ok(book);
     }
 
     @PostMapping({"/admin/books", "/books"})
@@ -92,6 +102,7 @@ public class BookStoreController {
         book.setPrice(new BigDecimal(bookMap.get("price").toString()));
         book.setStock(Integer.parseInt(bookMap.get("stock").toString()));
         book.setDescription((String) bookMap.getOrDefault("description", ""));
+        book.setActive(true);
         if (bookMap.get("categoryId") != null) {
             Long catId = Long.parseLong(bookMap.get("categoryId").toString());
             book.setCategory(catRepo.findById(catId).orElse(null));
@@ -146,9 +157,13 @@ public class BookStoreController {
             wishRepo.delete(existing.get());
             return ResponseEntity.ok(Map.of("liked", false));
         }
+        Book book = bookRepo.findById(bookId).orElse(null);
+        if (book == null || !Boolean.TRUE.equals(book.getActive())) {
+            return ResponseEntity.status(404).body(Map.of("message", "Sách này hiện đã ngừng kinh doanh!"));
+        }
         Wishlist w = new Wishlist();
         w.setUser(user);
-        w.setBook(bookRepo.findById(bookId).orElseThrow());
+        w.setBook(book);
         wishRepo.save(w);
         return ResponseEntity.ok(Map.of("liked", true));
     }
@@ -159,13 +174,17 @@ public class BookStoreController {
     }
 
     @PostMapping("/reviews")
-    public Review addReview(@AuthenticationPrincipal User user, @RequestBody Map<String, Object> body) {
+    public ResponseEntity<?> addReview(@AuthenticationPrincipal User user, @RequestBody Map<String, Object> body) {
+        Book book = bookRepo.findById(Long.parseLong(body.get("bookId").toString())).orElse(null);
+        if (book == null || !Boolean.TRUE.equals(book.getActive())) {
+            return ResponseEntity.status(404).body(Map.of("message", "Sách này hiện đã ngừng kinh doanh, không thể đánh giá!"));
+        }
         Review r = new Review();
         r.setUser(user);
-        r.setBook(bookRepo.findById(Long.parseLong(body.get("bookId").toString())).orElseThrow());
+        r.setBook(book);
         r.setRating(Integer.parseInt(body.get("rating").toString()));
         r.setComment((String) body.get("comment"));
-        return reviewRepo.save(r);
+        return ResponseEntity.ok(reviewRepo.save(r));
     }
 
     // 4. GIAO HÀNG, THANH TOÁN & ĐẶT HÀNG
@@ -201,6 +220,15 @@ public class BookStoreController {
         for (Object obj : items) {
             Map<?, ?> itemMap = (Map<?, ?>) obj;
             Book book = bookRepo.findById(Long.parseLong(itemMap.get("bookId").toString())).orElseThrow();
+
+            // Chặn đặt sách đã bị ẩn do người bán đóng gian hàng
+            if (!Boolean.TRUE.equals(book.getActive())) {
+                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+                return ResponseEntity.badRequest().body(Map.of(
+                        "message", "Sách \"" + book.getTitle() + "\" hiện đã ngừng kinh doanh, vui lòng xóa khỏi giỏ hàng!"
+                ));
+            }
+
             int qty = Integer.parseInt(itemMap.get("quantity").toString());
             int currentStock = book.getStock() != null ? book.getStock() : 0;
 

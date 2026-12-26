@@ -88,7 +88,8 @@ public class ChatController {
             ));
         }
 
-        List<Book> allBooks = bookRepo.findAll();
+        // Chỉ lấy sách đang bán (is_active = true) để AI không tư vấn sách của shop đã đóng
+        List<Book> allBooks = bookRepo.findByActiveTrue();
         List<Category> allCategories = catRepo.findAll();
         List<ShippingMethod> allShipping = shipRepo.findAll();
         List<PaymentMethod> allPayments = payRepo.findAll();
