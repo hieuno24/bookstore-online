@@ -34,6 +34,15 @@ public class Voucher {
 
     private Boolean active = true;
 
+    @Column(name = "owner_id")
+    private Long ownerId;
+
+    @Column(name = "owner_username", length = 100)
+    private String ownerUsername;
+
+    @Column(name = "shop_name", length = 150)
+    private String shopName;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -63,4 +72,13 @@ public class Voucher {
 
     public Boolean getActive() { return active; }
     public void setActive(Boolean active) { this.active = active; }
+
+    public Long getOwnerId() { return ownerId; }
+    public void setOwnerId(Long ownerId) { this.ownerId = ownerId; }
+
+    public String getOwnerUsername() { return ownerUsername; }
+    public void setOwnerUsername(String ownerUsername) { this.ownerUsername = ownerUsername; }
+
+    public String getShopName() { return shopName; }
+    public void setShopName(String shopName) { this.shopName = shopName; }
 }

@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Routes, Route, Link, Navigate, useNavigate } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Link,
+  Navigate,
+  useNavigate,
+  useLocation,
+} from 'react-router-dom';
 import {
   BookOpen,
   Store,
   ShoppingCart,
-  ShieldCheck,
   LogOut,
   User,
   Sun,
@@ -18,6 +25,14 @@ import {
   Briefcase,
   ShoppingBag,
   Ticket,
+  ChevronRight,
+  Heart,
+  Star,
+  Quote,
+  Bookmark,
+  Award,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import HomePage from './pages/HomePage';
@@ -40,6 +55,29 @@ import {
 import './App.css';
 import Footer from './components/Footer';
 
+const IMAGE_BASE = (import.meta.env.VITE_IMAGE_BASE_URL || 'http://localhost:8080/uploads').replace(/\/$/, '');
+
+const BOOK_QUOTES = [
+  {
+    text: '“Một cuốn sách hay cho ta một điều tốt, một người bạn tốt cho ta một điều hay.”',
+    author: 'Gustav Le Bon',
+  },
+  {
+    text: '“Đọc sách không chỉ để tích lũy tri thức, mà còn để thắp sáng tâm hồn.”',
+    author: 'BookStore Quote',
+  },
+  {
+    text: '“Việc đọc rất quan trọng. Nếu bạn biết cách đọc, cả thế giới sẽ mở ra cho bạn.”',
+    author: 'Barack Obama',
+  },
+];
+
+function resolveAvatarUrl(avatarUrl) {
+  if (!avatarUrl) return '';
+  if (avatarUrl.startsWith('http')) return avatarUrl;
+  return `${IMAGE_BASE}${avatarUrl.replace(/^\/uploads/, '')}`;
+}
+
 function ProtectedRoute({ children }) {
   const { user } = useAuth();
   return user ? children : <Navigate to="/login" />;
@@ -59,6 +97,11 @@ function SellerRoute({ children }) {
 function AppContent() {
   const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const isLoginPage = location.pathname === '/login';
+  const showSidePanels = Boolean(user) && location.pathname === '/';
+  const [quoteIdx, setQuoteIdx] = useState(0);
 
   const accountKey = user?.username || 'guest';
   const cartStorageKey = `bookstore_cart_${accountKey}`;
@@ -76,7 +119,9 @@ function AppContent() {
 
   const [navSearch, setNavSearch] = useState('');
   const [showNotif, setShowNotif] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
   const notifRef = useRef(null);
+  const accountMenuRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
 
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('theme') === 'dark');
@@ -138,6 +183,9 @@ function AppContent() {
     const handleClickOutside = (e) => {
       if (notifRef.current && !notifRef.current.contains(e.target)) {
         setShowNotif(false);
+      }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target)) {
+        setShowAccountMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -246,6 +294,7 @@ function AppContent() {
   const handleToggleNotif = () => {
     const nextOpen = !showNotif;
     setShowNotif(nextOpen);
+    setShowAccountMenu(false);
 
     if (nextOpen && notifications.some((n) => !n.read)) {
       const updated = notifications.map((n) => ({ ...n, read: true }));
@@ -303,6 +352,16 @@ function AppContent() {
   const totalItems = cart.reduce((sum, i) => sum + i.quantity, 0);
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const displayName = user?.fullName || user?.username || 'Tài khoản';
+  const avatarLetter = displayName.trim().charAt(0).toUpperCase();
+  const avatarSrc = resolveAvatarUrl(user?.avatarUrl);
+  const roleLabel = isAdmin
+    ? 'Quản trị viên'
+    : user?.role === 'ROLE_SELLER'
+      ? 'Người bán'
+      : 'Thành viên';
+  const currentQuote = BOOK_QUOTES[quoteIdx];
+
   return (
     <div className="app-wrapper">
       <header className="navbar">
@@ -346,22 +405,8 @@ function AppContent() {
           )}
 
           {isAdmin && (
-            <>
-              <Link to="/admin/books" className="nav-item nav-admin">
-                <ShieldCheck size={16} /> QL Sách
-              </Link>
-              <Link to="/admin/vouchers" className="nav-item nav-admin">
-                <Ticket size={16} /> Voucher
-              </Link>
-              <Link to="/admin/seller-requests" className="nav-item nav-admin">
-                <UserCheck size={16} /> Duyệt bán
-              </Link>
-            </>
-          )}
-
-          {user && (
-            <Link to="/profile" className="nav-item">
-              <User size={16} /> Hồ sơ
+            <Link to="/admin/seller-requests" className="nav-item nav-admin">
+              <UserCheck size={16} /> Duyệt bán
             </Link>
           )}
 
@@ -433,9 +478,124 @@ function AppContent() {
 
           <div className="nav-auth-slot">
             {user ? (
-              <button onClick={logout} className="nav-item nav-logout">
-                <LogOut size={15} /> Đăng xuất ({user.username})
-              </button>
+              <div className="account-menu-wrapper" ref={accountMenuRef}>
+                <button
+                  type="button"
+                  className="account-trigger-btn"
+                  onClick={() => {
+                    setShowAccountMenu((prev) => !prev);
+                    setShowNotif(false);
+                  }}
+                >
+                  {avatarSrc ? (
+                    <img src={avatarSrc} alt={displayName} className="account-avatar-img" />
+                  ) : (
+                    <span className="account-avatar-fallback">{avatarLetter}</span>
+                  )}
+                  <span className="account-trigger-label">Tài khoản</span>
+                </button>
+
+                {showAccountMenu && (
+                  <div className="account-dropdown">
+                    <Link
+                      to="/profile"
+                      className="account-dropdown-header"
+                      onClick={() => setShowAccountMenu(false)}
+                    >
+                      {avatarSrc ? (
+                        <img src={avatarSrc} alt={displayName} className="account-dropdown-avatar" />
+                      ) : (
+                        <span className="account-dropdown-avatar account-avatar-fallback">
+                          {avatarLetter}
+                        </span>
+                      )}
+                      <div className="account-dropdown-info">
+                        <strong>{displayName}</strong>
+                        <span>{roleLabel}</span>
+                      </div>
+                      <ChevronRight size={16} color="#94a3b8" />
+                    </Link>
+
+                    <div className="account-dropdown-list">
+                      <Link
+                        to="/profile"
+                        className="account-dropdown-item"
+                        onClick={() => setShowAccountMenu(false)}
+                      >
+                        <User size={16} /> Hồ sơ &amp; ảnh đại diện
+                      </Link>
+                      <Link
+                        to="/checkout"
+                        className="account-dropdown-item"
+                        onClick={() => setShowAccountMenu(false)}
+                      >
+                        <Package size={16} /> Đơn hàng của tôi
+                      </Link>
+                      <Link
+                        to="/profile?tab=wishlist"
+                        className="account-dropdown-item"
+                        onClick={() => setShowAccountMenu(false)}
+                      >
+                        <Heart size={16} /> Sản phẩm yêu thích
+                      </Link>
+                      <Link
+                        to="/profile?tab=reviews"
+                        className="account-dropdown-item"
+                        onClick={() => setShowAccountMenu(false)}
+                      >
+                        <Star size={16} /> Nhận xét của tôi
+                      </Link>
+
+                      {isSellerOrAdmin ? (
+                        <>
+                          <Link
+                            to="/seller/dashboard"
+                            className="account-dropdown-item"
+                            onClick={() => setShowAccountMenu(false)}
+                          >
+                            <Store size={16} /> Kênh bán
+                          </Link>
+                          <Link
+                            to="/admin/books"
+                            className="account-dropdown-item"
+                            onClick={() => setShowAccountMenu(false)}
+                          >
+                            <BookOpen size={16} /> Kho sách
+                          </Link>
+                          <Link
+                            to="/admin/vouchers"
+                            className="account-dropdown-item"
+                            onClick={() => setShowAccountMenu(false)}
+                          >
+                            <Ticket size={16} /> Voucher của shop
+                          </Link>
+                        </>
+                      ) : (
+                        <Link
+                          to="/become-seller"
+                          className="account-dropdown-item"
+                          onClick={() => setShowAccountMenu(false)}
+                        >
+                          <Briefcase size={16} /> Đăng ký bán hàng
+                        </Link>
+                      )}
+                    </div>
+
+                    <div className="account-dropdown-footer">
+                      <button
+                        type="button"
+                        className="account-dropdown-item account-logout-btn"
+                        onClick={() => {
+                          setShowAccountMenu(false);
+                          logout();
+                        }}
+                      >
+                        <LogOut size={16} /> Đăng xuất
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               <Link to="/login" className="nav-item nav-login">
                 <User size={15} /> Đăng nhập
@@ -445,63 +605,149 @@ function AppContent() {
         </nav>
       </header>
 
-      <main className="container">
-        <Routes>
-          <Route path="/" element={<HomePage onAddToCart={handleAddToCart} />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/books/:id"
-            element={<BookDetailPage onAddToCart={handleAddToCart} />}
-          />
-          <Route
-            path="/checkout"
-            element={<CheckoutPage cart={cart} setCart={setCart} />}
-          />
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute>
-                <ProfilePage />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="/become-seller" element={<BecomeSellerPage />} />
-          <Route
-            path="/seller/dashboard"
-            element={
-              <SellerRoute>
-                <SellerDashboardPage />
-              </SellerRoute>
-            }
-          />
-          <Route
-            path="/admin/books"
-            element={
-              <AdminRoute>
-                <AdminBooksPage />
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/vouchers"
-            element={
-              <AdminRoute>
-                <AdminVouchersPage />
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/seller-requests"
-            element={
-              <AdminRoute>
-                <AdminSellerRequestsPage />
-              </AdminRoute>
-            }
-          />
-        </Routes>
-      </main>
+      <div
+        className={
+          isLoginPage
+            ? 'app-body-fullscreen'
+            : showSidePanels
+              ? 'app-body-with-panels'
+              : 'app-body-default'
+        }
+      >
+        {showSidePanels && (
+          <aside className="login-side-panel left is-on app-sticky-panel">
+            <div className="side-panel-glow top" />
+            <div className="side-panel-glow bottom" />
 
-      <Footer />
+            <div className="login-side-inner">
+              <span className="login-side-badge">
+                <Bookmark size={12} /> GÓC ĐỌC SÁCH
+              </span>
+
+              <div className="login-side-icon">
+                <Quote size={22} />
+              </div>
+
+              <h4>LỜI HAY MỖI NGÀY</h4>
+
+              <div className="quote-box">
+                <p>{currentQuote.text}</p>
+                <span>— {currentQuote.author}</span>
+              </div>
+
+              <button
+                type="button"
+                className="side-mini-action"
+                onClick={() => setQuoteIdx((prev) => (prev + 1) % BOOK_QUOTES.length)}
+                title="Xem câu trích dẫn khác"
+              >
+                <RefreshCw size={13} /> Đổi trích dẫn
+              </button>
+
+              <div className="side-stats-pill">
+                <BookOpen size={13} /> 500+ Đầu sách hay
+              </div>
+            </div>
+          </aside>
+        )}
+
+        <main className={isLoginPage ? 'login-main-fullscreen' : 'container'}>
+          <Routes>
+            <Route path="/" element={<HomePage onAddToCart={handleAddToCart} />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/books/:id"
+              element={<BookDetailPage onAddToCart={handleAddToCart} />}
+            />
+            <Route
+              path="/checkout"
+              element={<CheckoutPage cart={cart} setCart={setCart} />}
+            />
+            <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/become-seller" element={<BecomeSellerPage />} />
+            <Route
+              path="/seller/dashboard"
+              element={
+                <SellerRoute>
+                  <SellerDashboardPage />
+                </SellerRoute>
+              }
+            />
+            <Route
+              path="/admin/books"
+              element={
+                <SellerRoute>
+                  <AdminBooksPage />
+                </SellerRoute>
+              }
+            />
+            <Route
+              path="/admin/vouchers"
+              element={
+                <SellerRoute>
+                  <AdminVouchersPage />
+                </SellerRoute>
+              }
+            />
+            <Route
+              path="/admin/seller-requests"
+              element={
+                <AdminRoute>
+                  <AdminSellerRequestsPage />
+                </AdminRoute>
+              }
+            />
+          </Routes>
+        </main>
+
+        {showSidePanels && (
+          <aside className="login-side-panel right is-on app-sticky-panel">
+            <div className="side-panel-glow top" />
+            <div className="side-panel-glow bottom" />
+
+            <div className="login-side-inner">
+              <span className="login-side-badge amber">
+                <Award size={12} /> HỘI VIÊN
+              </span>
+
+              <div className="login-side-icon warm">
+                <Gift size={22} />
+              </div>
+
+              <h4>ĐẶC QUYỀN THÀNH VIÊN</h4>
+
+              <ul className="member-perk-list">
+                <li>
+                  <Heart size={13} /> Lưu tủ sách yêu thích
+                </li>
+                <li>
+                  <Sparkles size={13} /> Săn mã 12h trưa tới 50%
+                </li>
+                <li>
+                  <ShieldCheck size={13} /> Theo dõi đơn &amp; VietQR
+                </li>
+              </ul>
+
+              <button
+                type="button"
+                className="side-register-btn"
+                onClick={() => navigate('/profile?tab=wishlist')}
+              >
+                <Heart size={14} /> Tủ sách yêu thích
+              </button>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {!isLoginPage && <Footer />}
 
       <ChatbotWidget />
     </div>

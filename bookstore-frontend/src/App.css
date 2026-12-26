@@ -3316,3 +3316,289 @@ label {
     max-width: 170px;
   }
 }
+
+
+/* Account dropdown menu (kiểu Fahasa) */
+.account-menu-wrapper {
+  position: relative;
+}
+
+.account-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 4px 12px 4px 4px;
+  cursor: pointer;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.account-trigger-btn:hover {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: #cbd5e1;
+}
+
+.account-avatar-img,
+.account-avatar-fallback {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.account-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #4f46e5, #0ea5e9);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.account-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 250px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+  z-index: 1200;
+}
+
+[data-theme='dark'] .account-dropdown {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.account-dropdown-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  text-decoration: none;
+  color: inherit;
+  border-bottom: 1px solid #f1f5f9;
+  transition: background 0.15s ease;
+}
+
+[data-theme='dark'] .account-dropdown-header {
+  border-bottom-color: #334155;
+}
+
+.account-dropdown-header:hover {
+  background: #f8fafc;
+}
+
+[data-theme='dark'] .account-dropdown-header:hover {
+  background: #273449;
+}
+
+.account-dropdown-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  font-size: 16px;
+}
+
+.account-dropdown-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.account-dropdown-info strong {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-dropdown-info span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.account-dropdown-list {
+  padding: 6px 0;
+}
+
+.account-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 14px;
+  color: #334155;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+[data-theme='dark'] .account-dropdown-item {
+  color: #e2e8f0;
+}
+
+.account-dropdown-item:hover {
+  background: #f8fafc;
+}
+
+[data-theme='dark'] .account-dropdown-item:hover {
+  background: #273449;
+}
+
+.account-dropdown-footer {
+  border-top: 1px solid #f1f5f9;
+  padding: 6px 0;
+}
+
+[data-theme='dark'] .account-dropdown-footer {
+  border-top-color: #334155;
+}
+
+.account-logout-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: #dc2626 !important;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+
+/* === TRANG /LOGIN: KHUNG ĐEN FULL TRÀN 2 BÊN & TRÊN/DƯỚI === */
+.app-wrapper {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-wrapper:has(.login-page-wrapper.login-fullscreen) .navbar {
+  margin-bottom: 0 !important;
+  flex-shrink: 0;
+}
+
+.app-body-fullscreen {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.login-main-fullscreen {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.login-page-wrapper.login-fullscreen {
+  flex: 1 1 auto;
+  display: flex !important;
+  flex-direction: column;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow-x: hidden;
+}
+
+.login-page-wrapper.login-fullscreen .lamp-login-stage {
+  flex: 1 1 auto;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+
+.login-page-wrapper.login-fullscreen .lamp-stage-grid {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+/* === 2 PANEL 2 BÊN: CHỈ HIỆN SAU KHI ĐĂNG NHẬP THÀNH CÔNG === */
+.app-body-default {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.app-body-with-panels {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 185px minmax(0, 1fr) 185px;
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 18px 16px 28px;
+  box-sizing: border-box;
+}
+
+.app-body-with-panels > .login-side-panel.app-sticky-panel {
+  position: sticky !important;
+  top: 82px !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: none !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 440px;
+  margin: 0 !important;
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.app-body-with-panels > main.container {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  min-width: 0;
+}
+
+/* Tự ẩn 2 panel khi thu nhỏ cửa sổ để không chèn ép nội dung chính */
+@media (max-width: 1180px) {
+  .app-body-with-panels {
+    display: block;
+    padding: 0;
+  }
+
+  .app-body-with-panels > .login-side-panel.app-sticky-panel {
+    display: none !important;
+  }
+
+  .app-body-with-panels > main.container {
+    max-width: 1200px !important;
+    margin: 0 auto !important;
+    padding: 20px 16px !important;
+  }
+}

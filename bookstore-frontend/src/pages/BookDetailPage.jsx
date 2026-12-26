@@ -14,6 +14,7 @@ import {
   Lock,
   ExternalLink,
   AlertTriangle,
+  Heart,
 } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -34,6 +35,9 @@ export default function BookDetailPage({ onAddToCart }) {
   const [activeImg, setActiveImg] = useState('');
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [isLiked, setIsLiked] = useState(false);
+  const [togglingWish, setTogglingWish] = useState(false);
   const [hasPurchased, setHasPurchased] = useState(false);
   const [checkingPurchase, setCheckingPurchase] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -52,6 +56,7 @@ export default function BookDetailPage({ onAddToCart }) {
       setReviews([]);
       setActiveImg('');
       setHasPurchased(false);
+      setIsLiked(false);
 
       try {
         const bookRes = await axiosClient.get(`/books/${id}`);
@@ -101,6 +106,33 @@ export default function BookDetailPage({ onAddToCart }) {
     };
   }, [id, retryKey]);
 
+  // Kiểm tra trạng thái yêu thích của sách hiện tại từ DB
+  useEffect(() => {
+    if (!user || !book?.id) {
+      setIsLiked(false);
+      return;
+    }
+
+    let isMounted = true;
+    axiosClient
+      .get('/wishlists')
+      .then((res) => {
+        if (!isMounted) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        const liked = list.some(
+          (entry) => Number(entry.book?.id ?? entry.bookId) === Number(id)
+        );
+        setIsLiked(liked);
+      })
+      .catch(() => {
+        if (isMounted) setIsLiked(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user, id, book?.id]);
+
   const refreshReviews = async () => {
     try {
       const revRes = await axiosClient.get(`/reviews/book/${id}`);
@@ -147,6 +179,28 @@ export default function BookDetailPage({ onAddToCart }) {
     };
   }, [user, id, book?.id, book?.active]);
 
+  const handleToggleWishlist = async () => {
+    if (!user) {
+      alert('Vui lòng đăng nhập để lưu sách vào danh sách yêu thích!');
+      return;
+    }
+    if (togglingWish || !book?.id) return;
+    if (book.active === false && !isLiked) {
+      alert('Sách này hiện đã ngừng kinh doanh!');
+      return;
+    }
+
+    setTogglingWish(true);
+    try {
+      const res = await axiosClient.post(`/wishlists/${id}`);
+      setIsLiked(Boolean(res.data?.liked));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không thể cập nhật danh sách yêu thích.');
+    } finally {
+      setTogglingWish(false);
+    }
+  };
+
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
     if (!user) {
@@ -157,17 +211,26 @@ export default function BookDetailPage({ onAddToCart }) {
       alert('Bạn cần đặt mua cuốn sách này trước khi gửi đánh giá!');
       return;
     }
+    const cleanComment = comment.trim();
+    if (!cleanComment) {
+      alert('Vui lòng nhập nội dung nhận xét!');
+      return;
+    }
+    if (submittingReview) return;
 
+    setSubmittingReview(true);
     try {
       await axiosClient.post('/reviews', {
         bookId: Number(id),
         rating: Number(rating),
-        comment,
+        comment: cleanComment,
       });
       setComment('');
       await refreshReviews();
     } catch (err) {
       alert(err.response?.data?.message || 'Không thể gửi đánh giá lúc này.');
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
@@ -365,24 +428,55 @@ export default function BookDetailPage({ onAddToCart }) {
             {book.description || 'Chưa có mô tả chi tiết cho cuốn sách này.'}
           </div>
 
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={isUnavailable}
-            style={
-              isUnavailable
-                ? { background: '#94a3b8', cursor: 'not-allowed', opacity: 0.85 }
-                : undefined
-            }
-            onClick={() => onAddToCart(book)}
-          >
-            <ShoppingCart size={18} />
-            {isInactive
-              ? 'Đã ngừng kinh doanh'
-              : !isOutOfStock
-                ? 'Thêm vào giỏ hàng'
-                : 'Hết hàng'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={isUnavailable}
+              style={
+                isUnavailable
+                  ? { background: '#94a3b8', cursor: 'not-allowed', opacity: 0.85 }
+                  : undefined
+              }
+              onClick={() => onAddToCart(book)}
+            >
+              <ShoppingCart size={18} />
+              {isInactive
+                ? 'Đã ngừng kinh doanh'
+                : !isOutOfStock
+                  ? 'Thêm vào giỏ hàng'
+                  : 'Hết hàng'}
+            </button>
+
+            <button
+              type="button"
+              disabled={togglingWish || (isInactive && !isLiked)}
+              onClick={handleToggleWishlist}
+              title={isLiked ? 'Bỏ khỏi danh sách yêu thích' : 'Lưu vào danh sách yêu thích'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '10px 16px',
+                borderRadius: 10,
+                fontWeight: 600,
+                fontSize: '0.95rem',
+                cursor: togglingWish || (isInactive && !isLiked) ? 'not-allowed' : 'pointer',
+                opacity: isInactive && !isLiked ? 0.65 : 1,
+                border: isLiked ? '1px solid #fda4af' : '1px solid #cbd5e1',
+                background: isLiked ? '#fff1f2' : '#ffffff',
+                color: isLiked ? '#e11d48' : '#334155',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <Heart
+                size={18}
+                color={isLiked ? '#e11d48' : '#64748b'}
+                fill={isLiked ? '#e11d48' : 'none'}
+              />
+              {togglingWish ? 'Đang lưu...' : isLiked ? 'Đã yêu thích' : 'Yêu thích'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -510,8 +604,8 @@ export default function BookDetailPage({ onAddToCart }) {
               onChange={(e) => setComment(e.target.value)}
               required
             />
-            <button type="submit" className="btn-primary">
-              Gửi đánh giá
+            <button type="submit" className="btn-primary" disabled={submittingReview}>
+              {submittingReview ? 'Đang gửi...' : 'Gửi đánh giá'}
             </button>
           </form>
         )}

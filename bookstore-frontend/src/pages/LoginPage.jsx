@@ -9,11 +9,6 @@ import {
   Gift,
   Lightbulb,
   ArrowRight,
-  Quote,
-  Heart,
-  Bookmark,
-  Award,
-  RefreshCw,
   KeyRound,
   Mail,
   CheckCircle2,
@@ -21,21 +16,6 @@ import {
 } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
-
-const BOOK_QUOTES = [
-  {
-    text: '“Một cuốn sách hay cho ta một điều tốt, một người bạn tốt cho ta một điều hay.”',
-    author: 'Gustav Le Bon',
-  },
-  {
-    text: '“Đọc sách không chỉ để tích lũy tri thức, mà còn để thắp sáng tâm hồn.”',
-    author: 'BookStore Quote',
-  },
-  {
-    text: '“Việc đọc rất quan trọng. Nếu bạn biết cách đọc, cả thế giới sẽ mở ra cho bạn.”',
-    author: 'Barack Obama',
-  },
-];
 
 export default function LoginPage() {
   // Chế độ hiển thị form: 'login' | 'register' | 'forgot'
@@ -59,10 +39,9 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  // Trạng thái bật/tắt đèn học, hiệu ứng giật dây và đổi câu trích dẫn
+  // Trạng thái bật/tắt đèn học & hiệu ứng giật dây
   const [lampOn, setLampOn] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
-  const [quoteIdx, setQuoteIdx] = useState(0);
 
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -83,16 +62,6 @@ export default function LoginPage() {
       setNewPassword('');
       setConfirmNewPassword('');
     }
-  };
-
-  // Bấm nút ở panel bên phải -> tự động bật đèn và mở form Đăng ký
-  const handleQuickRegister = () => {
-    if (!lampOn) {
-      setIsPulling(true);
-      setTimeout(() => setIsPulling(false), 320);
-      setLampOn(true);
-    }
-    switchMode('register');
   };
 
   // Xử lý Đăng nhập / Đăng ký
@@ -192,85 +161,9 @@ export default function LoginPage() {
     }
   };
 
-  const currentQuote = BOOK_QUOTES[quoteIdx];
-
   return (
-    <div className="login-page-wrapper">
-      {/* --- PANEL TRÁI: GÓC TRÍCH DẪN HAY & CẢM HỨNG ĐỌC SÁCH --- */}
-      <aside className={`login-side-panel left ${lampOn ? 'is-on' : 'is-off'}`}>
-        <div className="side-panel-glow top" />
-        <div className="side-panel-glow bottom" />
-
-        <div className="login-side-inner">
-          <span className="login-side-badge">
-            <Bookmark size={12} /> GÓC ĐỌC SÁCH
-          </span>
-
-          <div className="login-side-icon">
-            <Quote size={22} />
-          </div>
-
-          <h4>LỜI HAY MỖI NGÀY</h4>
-
-          <div className="quote-box">
-            <p>{currentQuote.text}</p>
-            <span>— {currentQuote.author}</span>
-          </div>
-
-          <button
-            type="button"
-            className="side-mini-action"
-            onClick={() => setQuoteIdx((prev) => (prev + 1) % BOOK_QUOTES.length)}
-            title="Xem câu trích dẫn khác"
-          >
-            <RefreshCw size={13} /> Đổi trích dẫn
-          </button>
-
-          <div className="side-stats-pill">
-            <BookOpen size={13} /> 500+ Đầu sách hay
-          </div>
-        </div>
-      </aside>
-
-      {/* --- PANEL PHẢI: ĐẶC QUYỀN THÀNH VIÊN --- */}
-      <aside className={`login-side-panel right ${lampOn ? 'is-on' : 'is-off'}`}>
-        <div className="side-panel-glow top" />
-        <div className="side-panel-glow bottom" />
-
-        <div className="login-side-inner">
-          <span className="login-side-badge amber">
-            <Award size={12} /> HỘI VIÊN
-          </span>
-
-          <div className="login-side-icon warm">
-            <Gift size={22} />
-          </div>
-
-          <h4>ĐẶC QUYỀN THÀNH VIÊN</h4>
-
-          <ul className="member-perk-list">
-            <li>
-              <Heart size={13} /> Lưu tủ sách yêu thích
-            </li>
-            <li>
-              <Sparkles size={13} /> Săn mã 12h trưa tới 50%
-            </li>
-            <li>
-              <ShieldCheck size={13} /> Theo dõi đơn & VietQR
-            </li>
-          </ul>
-
-          <button
-            type="button"
-            className="side-register-btn"
-            onClick={handleQuickRegister}
-          >
-            <UserPlus size={14} /> Đăng ký ngay
-          </button>
-        </div>
-      </aside>
-
-      {/* --- KHUNG TRUNG TÂM: ĐÈN HỌC & FORM ĐĂNG NHẬP --- */}
+    <div className="login-page-wrapper login-fullscreen">
+      {/* --- KHUNG TRUNG TÂM FULL MÀN HÌNH: ĐÈN HỌC & FORM ĐĂNG NHẬP --- */}
       <div className={`lamp-login-stage ${lampOn ? 'is-on' : 'is-off'}`}>
         <div className="stage-orb orb-1" />
         <div className="stage-orb orb-2" />

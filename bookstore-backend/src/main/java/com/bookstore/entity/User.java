@@ -38,5 +38,13 @@ private BigDecimal depositAmount = BigDecimal.ZERO;
 private BigDecimal walletBalance = BigDecimal.ZERO;
 
 // Bổ sung Getter và Setter cho 3 trường trên (chuột phải -> Source Action -> Generate Getters and Setters)
+
+//avata
+
+@Column(name = "avatar_url", length = 500)
+private String avatarUrl;
+
+public String getAvatarUrl() { return avatarUrl; }
+public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }
 }
 

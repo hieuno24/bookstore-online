@@ -2,12 +2,19 @@ package com.bookstore.controller;
 
 import com.bookstore.entity.User;
 import com.bookstore.repository.UserRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
 import java.util.Map;
 
 @RestController
@@ -49,6 +56,23 @@ public class UserController {
                 .orElse(null);
     }
 
+    @GetMapping("/me")
+    public ResponseEntity<?> getMe(Authentication authentication) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Chưa đăng nhập."));
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", user.getId());
+        data.put("username", user.getUsername());
+        data.put("email", user.getEmail());
+        data.put("role", user.getRole());
+        data.put("avatarUrl", user.getAvatarUrl());
+        return ResponseEntity.ok(data);
+    }
+
     @PutMapping("/change-password")
     public ResponseEntity<?> changePassword(
             @RequestBody Map<String, String> body,
@@ -87,5 +111,52 @@ public class UserController {
         userRepository.save(user);
 
         return ResponseEntity.ok(Map.of("message", "Đổi mật khẩu thành công! Mật khẩu mới đã được mã hóa lưu vào hệ thống."));
+    }
+
+    @PostMapping("/avatar")
+    public ResponseEntity<?> uploadAvatar(
+            @RequestParam("file") MultipartFile file,
+            Authentication authentication
+    ) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Phiên đăng nhập hết hạn, vui lòng đăng nhập lại."));
+        }
+
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Vui lòng chọn file ảnh."));
+        }
+
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Chỉ hỗ trợ file ảnh (JPG, PNG, WEBP)."));
+        }
+
+        try {
+            Path uploadDir = Paths.get("uploads/avatars");
+            Files.createDirectories(uploadDir);
+
+            String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "avatar.png";
+            String ext = originalName.contains(".") ? originalName.substring(originalName.lastIndexOf(".")) : ".png";
+            String fileName = "avatar_" + user.getId() + "_" + System.currentTimeMillis() + ext;
+
+            Path filePath = uploadDir.resolve(fileName);
+            Files.copy(file.getInputStream(), filePath, StandardCopyOption.REPLACE_EXISTING);
+
+            String avatarUrl = "/uploads/avatars/" + fileName;
+            user.setAvatarUrl(avatarUrl);
+            userRepository.save(user);
+
+            return ResponseEntity.ok(Map.of(
+                    "message", "Cập nhật ảnh đại diện thành công!",
+                    "avatarUrl", avatarUrl
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Không thể lưu ảnh: " + e.getMessage()));
+        }
     }
 }

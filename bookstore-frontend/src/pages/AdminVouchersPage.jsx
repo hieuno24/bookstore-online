@@ -8,16 +8,29 @@ import {
   Tag,
   Users,
   ShoppingBag,
+  Store,
+  ShieldCheck,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import axiosClient from '../api/axiosClient';
+
+function getLocalTodayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 function isVoucherExpired(v) {
   if (!v?.expiresAt) return false;
-  const todayStr = new Date().toISOString().slice(0, 10);
-  return String(v.expiresAt) < todayStr;
+  return String(v.expiresAt).slice(0, 10) < getLocalTodayStr();
 }
 
 export default function AdminVouchersPage() {
+  const { user, isAdmin } = useAuth();
+  const voucherApiBase = isAdmin ? '/admin/vouchers' : '/seller/vouchers';
+
   const [vouchers, setVouchers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -37,10 +50,18 @@ export default function AdminVouchersPage() {
   const loadVouchers = async () => {
     try {
       setLoading(true);
-      const res = await axiosClient.get('/admin/vouchers');
+      setErrMsg('');
+      const res = await axiosClient.get(voucherApiBase);
       setVouchers(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
-      setErrMsg(err.response?.data?.message || 'Không thể tải danh sách voucher từ máy chủ.');
+      if (!isAdmin && (err.response?.status === 404 || err.response?.status === 403)) {
+        setErrMsg(
+          'API /api/seller/vouchers chưa được mở trên Backend. Cần cập nhật VoucherController và bảng vouchers để Người bán tự quản lý mã giảm giá riêng.'
+        );
+      } else {
+        setErrMsg(err.response?.data?.message || 'Không thể tải danh sách voucher từ máy chủ.');
+      }
+      setVouchers([]);
     } finally {
       setLoading(false);
     }
@@ -48,7 +69,7 @@ export default function AdminVouchersPage() {
 
   useEffect(() => {
     loadVouchers();
-  }, []);
+  }, [voucherApiBase]);
 
   const handleAddVoucher = async (e) => {
     e.preventDefault();
@@ -67,7 +88,7 @@ export default function AdminVouchersPage() {
     const autoTitle =
       form.title.trim() ||
       (form.type === 'percent'
-        ? `Giảm ${numVal}% giá trị tiền sách`
+        ? `Giảm ${numVal}% giá trị sách của shop`
         : form.type === 'fixed'
           ? `Giảm trực tiếp ${numVal.toLocaleString('vi-VN')} ₫ tiền sách`
           : 'Miễn phí vận chuyển (0 ₫)');
@@ -85,8 +106,8 @@ export default function AdminVouchersPage() {
 
     try {
       setSaving(true);
-      await axiosClient.post('/admin/vouchers', payload);
-      setMsg(`Đã lưu mã giảm giá "${cleanCode}" vào MySQL!`);
+      await axiosClient.post(voucherApiBase, payload);
+      setMsg(`Đã lưu mã giảm giá "${cleanCode}" vào hệ thống!`);
       setForm({
         code: '',
         type: 'percent',
@@ -109,7 +130,7 @@ export default function AdminVouchersPage() {
     setMsg('');
     setErrMsg('');
     try {
-      await axiosClient.put(`/admin/vouchers/${voucher.id}/toggle`);
+      await axiosClient.put(`${voucherApiBase}/${voucher.id}/toggle`);
       setMsg(`Đã cập nhật trạng thái mã "${voucher.code}".`);
       await loadVouchers();
     } catch (err) {
@@ -122,7 +143,7 @@ export default function AdminVouchersPage() {
     setMsg('');
     setErrMsg('');
     try {
-      await axiosClient.delete(`/admin/vouchers/${voucher.id}`);
+      await axiosClient.delete(`${voucherApiBase}/${voucher.id}`);
       setMsg(`Đã xóa mã "${voucher.code}".`);
       await loadVouchers();
     } catch (err) {
@@ -130,8 +151,40 @@ export default function AdminVouchersPage() {
     }
   };
 
+  const scopeTitle = isAdmin
+    ? 'Gian hàng BookStore Official (Admin)'
+    : `Gian hàng của bạn (@${user?.username || 'shop'})`;
+
+  const scopeDesc = isAdmin
+    ? 'Mã giảm giá bạn tạo tại đây chỉ áp dụng cho sách do Admin (BookStore Official) đăng bán, không giảm vào sách của các Người bán khác.'
+    : 'Mã giảm giá bạn tạo tại đây chỉ áp dụng cho sách do chính gian hàng của bạn đăng bán.';
+
   return (
     <div style={{ maxWidth: 1120, margin: '24px auto', padding: '0 16px' }}>
+      {/* Banner phạm vi áp dụng voucher */}
+      <div
+        className="card"
+        style={{
+          marginBottom: 20,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          borderLeft: `4px solid ${isAdmin ? '#4f46e5' : '#0ea5e9'}`,
+        }}
+      >
+        {isAdmin ? (
+          <ShieldCheck size={22} color="#4f46e5" style={{ flexShrink: 0 }} />
+        ) : (
+          <Store size={22} color="#0ea5e9" style={{ flexShrink: 0 }} />
+        )}
+        <div>
+          <strong style={{ fontSize: 15 }}>Voucher của {scopeTitle}</strong>
+          <p className="muted" style={{ margin: '2px 0 0', fontSize: 13.5 }}>
+            {scopeDesc}
+          </p>
+        </div>
+      </div>
+
       <div className="detail-layout">
         {/* CỘT TRÁI: FORM TẠO MÃ GIẢM GIÁ */}
         <form className="card" onSubmit={handleAddVoucher}>
@@ -141,7 +194,15 @@ export default function AdminVouchersPage() {
 
           {msg && <p className="success">{msg}</p>}
           {errMsg && (
-            <p style={{ color: '#b91c1c', background: '#fef2f2', padding: '8px 12px', borderRadius: 8, fontSize: 13.5 }}>
+            <p
+              style={{
+                color: '#b91c1c',
+                background: '#fef2f2',
+                padding: '8px 12px',
+                borderRadius: 8,
+                fontSize: 13.5,
+              }}
+            >
               {errMsg}
             </p>
           )}
@@ -192,7 +253,7 @@ export default function AdminVouchersPage() {
           />
 
           <label>
-            <ShoppingBag size={14} color="#4f46e5" /> Giá trị đơn hàng tối thiểu (VNĐ — 0 là không giới hạn)
+            <ShoppingBag size={14} color="#4f46e5" /> Giá trị sách tối thiểu của shop (VNĐ — 0 là không giới hạn)
           </label>
           <input
             type="number"
@@ -250,7 +311,7 @@ export default function AdminVouchersPage() {
           {loading ? (
             <p className="muted">Đang tải danh sách mã giảm giá...</p>
           ) : vouchers.length === 0 ? (
-            <p className="muted">Chưa có mã giảm giá nào.</p>
+            <p className="muted">Chưa có mã giảm giá nào thuộc phạm vi của bạn.</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
               {vouchers.map((v) => {
@@ -260,6 +321,10 @@ export default function AdminVouchersPage() {
                   v.usageLimit !== undefined &&
                   Number(v.usedCount || 0) >= Number(v.usageLimit);
                 const isUsable = v.active !== false && !expired && !outOfUses;
+                const ownerLabel =
+                  v.shopName ||
+                  v.ownerUsername ||
+                  (isAdmin ? 'BookStore Official' : user?.username || 'Shop');
 
                 return (
                   <div
@@ -303,6 +368,18 @@ export default function AdminVouchersPage() {
                                 ? 'Đang bật'
                                 : 'Đang tắt'}
                         </span>
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: 12,
+                            background: '#eef2ff',
+                            color: '#4338ca',
+                          }}
+                        >
+                          {ownerLabel}
+                        </span>
                       </div>
 
                       <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
@@ -318,7 +395,7 @@ export default function AdminVouchersPage() {
                           {v.usedCount || 0}
                           {v.usageLimit ? ` / ${v.usageLimit} lượt` : ' lượt (không giới hạn)'}
                         </strong>
-                        {v.expiresAt ? ` • HSD: ${v.expiresAt}` : ' • Không giới hạn ngày'}
+                        {v.expiresAt ? ` • HSD: ${String(v.expiresAt).slice(0, 10)}` : ' • Không giới hạn ngày'}
                       </p>
                     </div>
 

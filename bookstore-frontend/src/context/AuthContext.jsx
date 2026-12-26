@@ -60,6 +60,7 @@ function normalizeUser(data, tokenArg) {
     username,
     role,
     fullName: base.fullName || base.name || username,
+    avatarUrl: base.avatarUrl || base.avatar_url || null,
   };
 }
 
@@ -84,6 +85,15 @@ export function AuthProvider({ children }) {
     setUser(normalized);
   };
 
+  const updateUser = (partialData) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const merged = normalizeUser({ ...prev, ...partialData }, prev.token);
+      localStorage.setItem('user', JSON.stringify(merged));
+      return merged;
+    });
+  };
+
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -100,7 +110,7 @@ export function AuthProvider({ children }) {
   );
 
   return (
-    <AuthContext.Provider value={{ user, isAdmin, login, logout }}>
+    <AuthContext.Provider value={{ user, isAdmin, login, updateUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

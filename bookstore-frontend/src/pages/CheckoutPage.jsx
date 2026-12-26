@@ -119,7 +119,7 @@ export default function CheckoutPage({ cart, setCart }) {
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [myOrders, setMyOrders] = useState([]);
 
-  // Danh sách voucher đang hoạt động lấy từ MySQL
+  // Danh sách voucher đang hoạt động lấy từ TiDB/MySQL
   const [activeVouchers, setActiveVouchers] = useState([]);
   const [promoInput, setPromoInput] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState(null);
@@ -153,6 +153,19 @@ export default function CheckoutPage({ cart, setCart }) {
   const selectedShipping = shippingMethods.find((s) => s.id === Number(form.shippingMethodId));
   const rawShippingFee = selectedShipping ? Number(selectedShipping.fee) : 0;
   const booksTotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+
+  // Chỉ tính tiền sách thuộc đúng gian hàng của voucher đã áp dụng
+  const eligibleIds = Array.isArray(appliedVoucher?.eligibleBookIds)
+    ? appliedVoucher.eligibleBookIds.map(Number)
+    : null;
+
+  const eligibleSubtotal = appliedVoucher
+    ? eligibleIds
+      ? cart
+          .filter((item) => eligibleIds.includes(Number(item.id)))
+          .reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
+      : booksTotal
+    : 0;
 
   // Tự động điền thông tin hồ sơ mặc định đã lưu ở trang /profile
   useEffect(() => {
@@ -223,21 +236,28 @@ export default function CheckoutPage({ cart, setCart }) {
     }
   }, []);
 
-  // Kiểm tra lại điều kiện đơn tối thiểu nếu người dùng giảm số lượng sách trong giỏ
+  // Kiểm tra lại điều kiện đơn tối thiểu theo từng gian hàng khi thay đổi giỏ hàng
   useEffect(() => {
     if (!appliedVoucher) return;
     if (booksTotal <= 0) {
       setAppliedVoucher(null);
       return;
     }
-    const minOrder = Number(appliedVoucher.minOrderAmount || 0);
-    if (minOrder > 0 && booksTotal < minOrder) {
+    if (Array.isArray(appliedVoucher.eligibleBookIds) && eligibleSubtotal <= 0) {
       setPromoError(
-        `Mã ${appliedVoucher.code} đã được gỡ vì tổng tiền sách dưới mức tối thiểu ${minOrder.toLocaleString('vi-VN')} ₫.`
+        `Mã ${appliedVoucher.code} đã được gỡ vì giỏ hàng không còn sách của gian hàng ${appliedVoucher.shopName || 'áp dụng'}.`
+      );
+      setAppliedVoucher(null);
+      return;
+    }
+    const minOrder = Number(appliedVoucher.minOrderAmount || 0);
+    if (minOrder > 0 && eligibleSubtotal < minOrder) {
+      setPromoError(
+        `Mã ${appliedVoucher.code} đã được gỡ vì giá trị sách hợp lệ (${appliedVoucher.shopName || 'shop áp dụng'}) dưới mức tối thiểu ${minOrder.toLocaleString('vi-VN')} ₫.`
       );
       setAppliedVoucher(null);
     }
-  }, [booksTotal, appliedVoucher]);
+  }, [booksTotal, eligibleSubtotal, appliedVoucher]);
 
   const handleApplyPromo = async (codeOverride) => {
     const code = (typeof codeOverride === 'string' ? codeOverride : promoInput)
@@ -250,7 +270,7 @@ export default function CheckoutPage({ cart, setCart }) {
       return;
     }
 
-    if (booksTotal <= 0) {
+    if (cart.length === 0 || booksTotal <= 0) {
       setPromoError('Giỏ hàng đang trống, vui lòng thêm sách trước khi áp dụng mã.');
       return;
     }
@@ -260,6 +280,7 @@ export default function CheckoutPage({ cart, setCart }) {
       const res = await axiosClient.post('/vouchers/validate', {
         code,
         subtotal: booksTotal,
+        items: cart.map((item) => ({ bookId: item.id, quantity: item.quantity })),
       });
       setPromoInput(res.data.code);
       setAppliedVoucher(res.data);
@@ -311,12 +332,12 @@ export default function CheckoutPage({ cart, setCart }) {
   };
 
   let discountAmount = 0;
-  if (appliedVoucher && booksTotal > 0) {
+  if (appliedVoucher && eligibleSubtotal > 0) {
     const val = Number(appliedVoucher.value || 0);
     if (appliedVoucher.type === 'percent') {
-      discountAmount = Math.round((booksTotal * val) / 100);
+      discountAmount = Math.min(eligibleSubtotal, Math.round((eligibleSubtotal * val) / 100));
     } else if (appliedVoucher.type === 'fixed') {
-      discountAmount = Math.min(booksTotal, val);
+      discountAmount = Math.min(eligibleSubtotal, val);
     }
   }
 
@@ -355,8 +376,9 @@ export default function CheckoutPage({ cart, setCart }) {
       const isPaidNow = isBankTransfer && hasTransferred;
       const promoTags = [];
       if (appliedPromoCode) {
+        const shopTag = appliedVoucher?.shopName || 'BookStore Official';
         promoTags.push(
-          `Mã ${appliedPromoCode}${discountAmount > 0 ? ` (-${discountAmount.toLocaleString('vi-VN')}₫)` : ' (Freeship)'}`
+          `Mã ${appliedPromoCode} (${shopTag})${discountAmount > 0 ? ` (-${discountAmount.toLocaleString('vi-VN')}₫)` : ' (Freeship)'}`
         );
       } else if (isFreeShip && rawShippingFee > 0) {
         promoTags.push('Freeship đơn từ 150K');
@@ -381,8 +403,9 @@ export default function CheckoutPage({ cart, setCart }) {
       };
 
       const res = await axiosClient.post('/orders', payload);
+      const serverTotal = Number(res.data?.totalAmount ?? finalTotal);
       alert(
-        `Đặt hàng thành công! Mã đơn hàng: ${res.data.orderCode}\nTổng thanh toán: ${finalTotal.toLocaleString('vi-VN')} ₫${
+        `Đặt hàng thành công! Mã đơn hàng: ${res.data.orderCode}\nTổng thanh toán: ${serverTotal.toLocaleString('vi-VN')} ₫${
           isPaidNow ? '\nTrạng thái: ĐÃ THANH TOÁN' : ''
         }`
       );
@@ -775,32 +798,69 @@ export default function CheckoutPage({ cart, setCart }) {
               Chưa có sản phẩm nào trong giỏ.
             </p>
           ) : (
-            cart.map((item) => (
-              <div key={item.id} className="cart-row">
-                <div>
-                  <strong>{item.title}</strong>
-                  <p className="muted">{item.unitPrice.toLocaleString('vi-VN')} ₫</p>
+            cart.map((item) => {
+              const isItemEligible =
+                appliedVoucher && eligibleIds ? eligibleIds.includes(Number(item.id)) : null;
+
+              return (
+                <div key={item.id} className="cart-row">
+                  <div>
+                    <strong>{item.title}</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <p className="muted" style={{ margin: 0 }}>
+                        {item.unitPrice.toLocaleString('vi-VN')} ₫
+                      </p>
+                      {isItemEligible === true && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            padding: '1px 7px',
+                            borderRadius: 10,
+                            background: '#dcfce7',
+                            color: '#15803d',
+                          }}
+                        >
+                          Áp dụng {appliedVoucher.code}
+                        </span>
+                      )}
+                      {isItemEligible === false && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: '1px 7px',
+                            borderRadius: 10,
+                            background: '#f1f5f9',
+                            color: '#64748b',
+                          }}
+                        >
+                          Khác shop — không giảm
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="qty-controls">
+                    <button type="button" onClick={() => updateQty(item.id, -1)}>
+                      -
+                    </button>
+                    <span>{item.quantity}</span>
+                    <button type="button" onClick={() => updateQty(item.id, 1)}>
+                      +
+                    </button>
+                    <button type="button" className="btn-icon" onClick={() => removeItem(item.id)}>
+                      <Trash2 size={16} color="#e11d48" />
+                    </button>
+                  </div>
                 </div>
-                <div className="qty-controls">
-                  <button type="button" onClick={() => updateQty(item.id, -1)}>
-                    -
-                  </button>
-                  <span>{item.quantity}</span>
-                  <button type="button" onClick={() => updateQty(item.id, 1)}>
-                    +
-                  </button>
-                  <button type="button" className="btn-icon" onClick={() => removeItem(item.id)}>
-                    <Trash2 size={16} color="#e11d48" />
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
 
-          {/* Khung áp dụng mã giảm giá lấy từ MySQL */}
+          {/* Khung áp dụng mã giảm giá theo từng gian hàng */}
           <div className="promo-code-box">
             <label style={{ marginBottom: 6 }}>
-              <Ticket size={16} color="#4f46e5" /> Mã giảm giá / Ưu đãi
+              <Ticket size={16} color="#4f46e5" /> Mã giảm giá / Ưu đãi theo gian hàng
             </label>
 
             <div className="promo-input-row">
@@ -828,6 +888,7 @@ export default function CheckoutPage({ cart, setCart }) {
                   <button
                     type="button"
                     className="chip-noon"
+                    title={`${noonVoucherObj.title || noonVoucherObj.code} • ${noonVoucherObj.shopName || 'BookStore Official'}`}
                     onClick={() => handleApplyPromo(noonVoucherObj.code)}
                   >
                     <Gift size={12} /> {noonVoucherObj.code} (-{Number(noonVoucherObj.value)}%)
@@ -836,15 +897,14 @@ export default function CheckoutPage({ cart, setCart }) {
                 {activeVouchers.slice(0, 6).map((v) => {
                   const valNum = Number(v.value || 0);
                   const minOrder = Number(v.minOrderAmount || 0);
+                  const shopTag = v.shopName || 'BookStore Official';
                   return (
                     <button
                       key={v.id || v.code}
                       type="button"
-                      title={
-                        minOrder > 0
-                          ? `${v.title || v.code} (Đơn tối thiểu ${minOrder.toLocaleString('vi-VN')} ₫)`
-                          : v.title || v.code
-                      }
+                      title={`${v.title || v.code} • Áp dụng cho ${shopTag}${
+                        minOrder > 0 ? ` (từ ${minOrder.toLocaleString('vi-VN')} ₫)` : ''
+                      }`}
                       onClick={() => handleApplyPromo(v.code)}
                     >
                       {v.code === 'SACHMOI30' && <Sparkles size={12} />}
@@ -855,6 +915,7 @@ export default function CheckoutPage({ cart, setCart }) {
                         : v.type === 'fixed'
                           ? `(-${Math.round(valNum / 1000)}K)`
                           : ''}
+                      {` • ${shopTag}`}
                       {minOrder > 0 ? ` • từ ${Math.round(minOrder / 1000)}K` : ''}
                     </button>
                   );
@@ -871,8 +932,15 @@ export default function CheckoutPage({ cart, setCart }) {
             {appliedVoucher && (
               <div className="promo-applied-tag">
                 <div>
-                  <strong>Đã áp dụng mã: {appliedVoucher.code}</strong>
-                  <span>{appliedVoucher.title || 'Ưu đãi hợp lệ'}</span>
+                  <strong>
+                    Đã áp dụng mã: {appliedVoucher.code} ({appliedVoucher.shopName || 'BookStore Official'})
+                  </strong>
+                  <span>
+                    {appliedVoucher.title || 'Ưu đãi hợp lệ'}
+                    {eligibleSubtotal > 0 && eligibleSubtotal < booksTotal
+                      ? ` • Tính giảm trên ${eligibleSubtotal.toLocaleString('vi-VN')} ₫ sách hợp lệ`
+                      : ''}
+                  </span>
                 </div>
                 <button type="button" onClick={handleRemovePromo} title="Gỡ mã giảm giá">
                   <X size={15} />
@@ -894,6 +962,21 @@ export default function CheckoutPage({ cart, setCart }) {
               <span>Tạm tính tiền sách:</span>
               <strong>{booksTotal.toLocaleString('vi-VN')} ₫</strong>
             </p>
+
+            {appliedVoucher && eligibleSubtotal > 0 && eligibleSubtotal < booksTotal && (
+              <p
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  margin: '6px 0',
+                  fontSize: '0.9rem',
+                  color: '#475569',
+                }}
+              >
+                <span>Áp dụng cho ({appliedVoucher.shopName || 'BookStore Official'}):</span>
+                <strong>{eligibleSubtotal.toLocaleString('vi-VN')} ₫</strong>
+              </p>
+            )}
 
             {discountAmount > 0 && (
               <p
@@ -1010,22 +1093,22 @@ export default function CheckoutPage({ cart, setCart }) {
               <div className="vietqr-body">
                 <div className="vietqr-img-box">
                   <img
-                 src={`https://img.vietqr.io/image/${SHOP_BANK.bankId}-${SHOP_BANK.accountNo}-compact2.png?amount=${Math.max(
-                   0,
-                   Math.round(Number(finalTotal) || 0)
-                 )}&addInfo=${encodeURIComponent(
-                   transferContent
-                 )}&accountName=${encodeURIComponent(SHOP_BANK.accountName)}`}
-                 alt="Mã QR thanh toán"
-                 style={{
-                   width: '100%',
-                   maxWidth: 230,
-                   height: 'auto',
-                   borderRadius: 10,
-                   margin: '0 auto',
-                   display: 'block',
-                 }}
-               />
+                    src={`https://img.vietqr.io/image/${SHOP_BANK.bankId}-${SHOP_BANK.accountNo}-compact2.png?amount=${Math.max(
+                      0,
+                      Math.round(Number(finalTotal) || 0)
+                    )}&addInfo=${encodeURIComponent(
+                      transferContent
+                    )}&accountName=${encodeURIComponent(SHOP_BANK.accountName)}`}
+                    alt="Mã QR thanh toán"
+                    style={{
+                      width: '100%',
+                      maxWidth: 230,
+                      height: 'auto',
+                      borderRadius: 10,
+                      margin: '0 auto',
+                      display: 'block',
+                    }}
+                  />
                   <small>Mở App Ngân hàng bất kỳ để quét</small>
                 </div>
 
@@ -1343,7 +1426,7 @@ export default function CheckoutPage({ cart, setCart }) {
                             }}
                           >
                             <span>
-                              - <strong>{item.book?.title || 'Sách'}</strong> × {item.quantity}
+                              • <strong>{item.book?.title || 'Sách'}</strong> × {item.quantity}
                             </span>
                             <span>
                               {(Number(item.unitPrice || 0) * Number(item.quantity || 0)).toLocaleString(
