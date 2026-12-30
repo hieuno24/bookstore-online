@@ -13,3 +13,5 @@ target/
 *.war
 **/application-secret.properties
 *.sql
+
+bookstore-backend/uploads/
